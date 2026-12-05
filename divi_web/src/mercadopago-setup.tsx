@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import './phase1.css'
 
 const SETTINGS_URL = 'https://www.mercadopago.com.ar/balance/reports/settlement_v2/settings'
 const API_BASE = (import.meta.env.VITE_API_URL || 'https://308jvhhj9f.execute-api.us-east-2.amazonaws.com').replace(/\/$/, '')

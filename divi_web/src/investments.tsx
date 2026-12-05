@@ -1,5 +1,4 @@
 import { useEffect, useState, type ChangeEvent } from 'react'
-import './phase1.css'
 
 type Api = (path: string, method?: string, body?: unknown) => Promise<unknown>
 type Position = { section: string; ticker: string; description: string; quantity: number; price: number; value: number }

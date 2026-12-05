@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { ArrowLeft, Check, LoaderCircle, MapPin, RefreshCw, Search, Sparkles, Store } from 'lucide-react'
-import './merchant-mappings.css'
 
 type Mapping = { flow: string; match_type: string; match_value: string; comercio_raw?: string; comercio_depurado: string; categoria: string; subcategoria?: string }
 type Candidate = { candidate_id: string; flow: string; comercio_raw: string; comercio_normalizado?: string; appearance_count?: number; status?: string; suggested_match_type?: string; suggested_match_value?: string; suggested_comercio_depurado?: string; suggested_categoria?: string; suggested_subcategoria?: string; confidence?: number; suggestion_source?: string; rationale?: string }
@@ -10,7 +9,7 @@ type Options = { mappings: Mapping[]; merchants: string[]; categories: string[];
 
 const emptyOptions: Options = { mappings: [], merchants: [], categories: [], subcategories: {}, flows: [], places_enabled: false }
 
-export function MerchantMappings({ authenticated, onLogin, api, notify, onBack }: {
+export function MerchantMappings({ authenticated, onLogin, api, notify }: {
   authenticated: boolean
   onLogin: () => void
   api: (path: string, method?: string, body?: unknown) => Promise<unknown>
@@ -114,10 +113,10 @@ export function MerchantMappings({ authenticated, onLogin, api, notify, onBack }
     finally { setSaving(false) }
   }
 
-  if (!authenticated) return <section className="mapping-gate"><div className="mapping-gate-icon"><Store /></div><span className="mapping-eyebrow">ESPACIO PERSONAL · ETL</span><h1>Revisá cómo se clasifican tus comercios.</h1><p>Iniciá sesión con la cuenta dueña de los datos para revisar sugerencias y guardar reglas de mapeo.</p><button className="mapping-primary" onClick={onLogin}>Ingresar <ArrowLeft className="mapping-arrow-right" size={16} /></button></section>
+  if (!authenticated) return <section className="mapping-gate"><div className="mapping-gate-icon"><Store /></div><h1>Revisá cómo se clasifican tus comercios.</h1><p>Iniciá sesión con la cuenta dueña de los datos para revisar sugerencias y guardar reglas de mapeo.</p><button className="mapping-primary" onClick={onLogin}>Ingresar <ArrowLeft className="mapping-arrow-right" size={16} /></button></section>
 
   return <div className="mapping-page">
-    <div className="mapping-heading"><button className="mapping-back" onClick={onBack}><ArrowLeft size={16} /> Mi espacio</button><div className="mapping-title-row"><div><span className="mapping-eyebrow">REVISIÓN DE DATOS · ETL</span><h1>Comercios por clasificar</h1><p>Usá las coincidencias sugeridas como punto de partida y confirmá cada regla antes de guardarla.</p></div><button className="mapping-refresh" onClick={() => void reload()} disabled={loading}><RefreshCw size={15} className={loading ? 'mapping-spinning' : ''} /> Actualizar</button></div></div>
+    <div className="mapping-heading"><div className="mapping-title-row"><div><h1>Comercios por clasificar</h1><p>Usá las coincidencias sugeridas como punto de partida y confirmá cada regla antes de guardarla.</p></div><button className="mapping-refresh" onClick={() => void reload()} disabled={loading}><RefreshCw size={15} className={loading ? 'mapping-spinning' : ''} /> Actualizar</button></div></div>
     <div className="mapping-statusline"><span className="mapping-status-dot" />{candidates.length} pendientes de revisión <span>·</span> {options.mappings.length} reglas disponibles <span className="mapping-owner-note">Solo visible para la cuenta dueña</span></div>
     {error && <div className="mapping-error" role="alert">{error}</div>}
 
@@ -129,7 +128,7 @@ export function MerchantMappings({ authenticated, onLogin, api, notify, onBack }
       </aside>
 
       <section className="mapping-editor">
-        <div className="mapping-editor-head"><div><span className="mapping-eyebrow">REGLA DE CLASIFICACIÓN</span><h2>{selectedId ? 'Revisar sugerencia' : 'Crear o corregir mapeo'}</h2></div><span className="mapping-safe-badge"><Check size={13} /> Se guarda al confirmar</span></div>
+        <div className="mapping-editor-head"><div><h2>{selectedId ? 'Revisar sugerencia' : 'Crear o corregir mapeo'}</h2></div><span className="mapping-safe-badge"><Check size={13} /> Se guarda al confirmar</span></div>
         <form onSubmit={event => void save(event)}>
           <div className="mapping-fields two-columns">
             <label>Origen de los datos<select required value={flow} onChange={event => setFlow(event.target.value)}><option value="">Elegir origen…</option>{options.flows.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
@@ -150,7 +149,7 @@ export function MerchantMappings({ authenticated, onLogin, api, notify, onBack }
             {options.places_enabled && <div className="mapping-place-action"><span><MapPin size={14} /> Buscar nombre real y tipo en Google Maps</span><button type="button" onClick={() => void requestSuggestions(true)} disabled={loading || !raw.trim()}>{loading ? 'Buscando…' : 'Buscar en Maps'}</button></div>}
             {places.map(place => <button type="button" key={place.place_id || place.merchant} className="mapping-suggestion-card" onClick={() => usePlace(place)}><span className="mapping-match-icon place"><MapPin size={15} /></span><span><b>{place.merchant}</b><small>{[place.category, place.primary_type, place.address].filter(Boolean).join(' · ')}</small></span><span className="mapping-use">Usar</span></button>)}
           </div>
-          <div className="mapping-form-footer"><p>La regla impacta el proceso de mapeo ETL. La categoría es obligatoria; la subcategoría no.</p><button type="submit" className="mapping-primary" disabled={saving || !raw.trim() || !merchant.trim() || !category.trim()}>{saving ? <><LoaderCircle size={16} className="mapping-spinning" /> Guardando…</> : <><Check size={16} /> Confirmar mapeo</>}</button></div>
+          <div className="mapping-form-footer"><p>La regla se aplica a los próximos movimientos que coincidan.</p><button type="submit" className="mapping-primary" disabled={saving || !raw.trim() || !merchant.trim() || !category.trim()}>{saving ? <><LoaderCircle size={16} className="mapping-spinning" /> Guardando…</> : <><Check size={16} /> Confirmar mapeo</>}</button></div>
         </form>
       </section>
     </div>

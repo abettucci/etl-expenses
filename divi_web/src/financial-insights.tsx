@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import './financial-insights.css'
 import { ExportMenu } from './export-menu'
 import { FinancialComparisons, FxNote } from './financial-comparisons'
 
@@ -20,7 +19,7 @@ const money = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS
 const cash = (value: number) => money.format(value)
 const pct = (value: number | null, signed = true) => value === null ? 'sin base' : `${signed && value > 0 ? '+' : ''}${value.toLocaleString('es-AR', { maximumFractionDigits: 1 })}%`
 const shortMonth = (month: string) => new Date(`${month}-01T12:00:00`).toLocaleDateString('es-AR', { month: 'short' }).replace('.', '')
-const longMonth = (month: string) => new Date(`${month}-01T12:00:00`).toLocaleDateString('es-AR', { month: 'long', year: 'numeric' })
+const longMonth = (month: string) => new Date(`${month}-01T12:00:00`).toLocaleDateString('es-AR', { month: 'long', year: 'numeric' }).replace(' de ', ' ')
 
 const CATEGORY_EXPORT_COLUMNS = [
   { key: 'name', label: 'Categoría' }, { key: 'current', label: 'Este mes' }, { key: 'previous', label: 'Mes anterior' },
@@ -99,21 +98,20 @@ export function FinancialInsights({ authenticated, api, onLogin, onConnections }
   }
   useEffect(() => { if (authenticated) void load(); else setStatus('ready') }, [authenticated]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!authenticated) return <section className="workspace-card"><h1>Análisis de gastos</h1><p>Ingresá para ver tus gastos, variaciones y tendencias.</p><button className="primary" onClick={onLogin}>Ingresar</button></section>
-  if (status === 'loading') return <section className="insight-page" aria-busy="true"><h1>Análisis de gastos</h1><p className="insight-empty">Calculando tus gastos…</p></section>
-  if (status === 'unlinked') return <section className="workspace-card"><h1>Análisis de gastos</h1><p>{message}</p><p>Vinculá tu historial financiero desde Conexiones para ver tus datos de BigQuery acá.</p><button className="primary" onClick={onConnections}>Ir a Conexiones</button></section>
-  if (status === 'error' || !report) return <section className="workspace-card"><h1>Análisis de gastos</h1><p role="alert" className="balance-error">{message}</p><button className="outline" onClick={() => void load()}>Reintentar</button></section>
+  if (!authenticated) return <section className="workspace-card"><h1>Gastos</h1><p>Ingresá para ver tus gastos, variaciones y tendencias.</p><button className="primary" onClick={onLogin}>Ingresar</button></section>
+  if (status === 'loading') return <section className="insight-page" aria-busy="true"><h1>Gastos</h1><p className="insight-empty">Calculando tus gastos…</p></section>
+  if (status === 'unlinked') return <section className="workspace-card"><h1>Gastos</h1><p>{message}</p><p>Vinculá tu historial financiero desde Conexiones para ver tus datos de BigQuery acá.</p><button className="primary" onClick={onConnections}>Ir a Conexiones</button></section>
+  if (status === 'error' || !report) return <section className="workspace-card"><h1>Gastos</h1><p role="alert" className="balance-error">{message}</p><button className="outline" onClick={() => void load()}>Reintentar</button></section>
 
   const { latest, current_month: now } = report
   const top = report.categories[0]
   return <section className="insight-page">
-    <header className="insight-heading"><div><span className="insight-eyebrow">MIS FINANZAS</span><h1>Análisis de gastos</h1>
-      <p>Lo que se gastó, en qué y qué cambió respecto de los meses anteriores. Datos de tu ETL, en pesos.</p></div>
+    <header className="insight-heading"><div><h1>Gastos</h1>
+      <p>Lo que se gastó, en qué y qué cambió respecto de los meses anteriores. En pesos.</p></div>
       <button className="outline" onClick={() => void load()}>Actualizar</button></header>
 
     {!report.has_history || !latest ? <section className="insight-card"><h2>Todavía hay poco historial</h2>
       <p>Para comparar variaciones necesito al menos dos meses completos con gastos. Mes en curso: {cash(now.spent)} en {now.days_elapsed} días.</p></section> : <>
-      <FxNote fx={report.fx} />
       <div className="insight-kpis">
         <article className="insight-card"><span>{longMonth(latest.month)}</span><strong>{cash(latest.total)}</strong><Delta amount={latest.change_abs} percent={latest.change_pct} /><small>contra {longMonth(latest.previous_month)}</small></article>
         <article className="insight-card"><span>Contra tu promedio</span><strong>{pct(latest.vs_baseline_pct)}</strong><small>Promedio de los 3 meses anteriores: {cash(latest.baseline_total)}</small></article>
@@ -148,5 +146,6 @@ export function FinancialInsights({ authenticated, api, onLogin, onConnections }
       </section>}
     </>}
     <FinancialComparisons api={api} />
+    <FxNote fx={report.fx} />
   </section>
 }

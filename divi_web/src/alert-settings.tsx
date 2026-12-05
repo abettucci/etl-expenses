@@ -1,4 +1,3 @@
-import './phase1.css'
 import { useEffect, useState, type FormEvent } from 'react'
 
 type Api = (path: string, method?: string, body?: unknown) => Promise<unknown>
