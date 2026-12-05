@@ -6,6 +6,7 @@
   "scripts": {
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "dev": "vite",
+    "demo": "vite --config demo/vite.config.mjs",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test:splitter": "node --experimental-strip-types --test tests/ticket-splitter.test.mjs"

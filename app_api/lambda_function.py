@@ -764,8 +764,10 @@ def income_delete(identity: dict[str, str], month: str, entry_id: str) -> dict[s
     source = _income_table(identity)
     if not income_entries.valid_ids(month, entry_id):
         raise ApiError(400, 'Ingreso inválido')
+    # 'total' is the older hand-typed monthly total; everything else is an individual entry.
+    sort_key = f'FINANCE_INCOME#{month}' if entry_id == 'total' else f'{income_entries.PREFIX}{month}#{entry_id}'
     try:
-        source.delete_item(Key={'pk': f"USER#{identity['user_id']}", 'sk': f'{income_entries.PREFIX}{month}#{entry_id}'})
+        source.delete_item(Key={'pk': f"USER#{identity['user_id']}", 'sk': sort_key})
     except Exception as exc:
         print(f'income_delete_failed: {type(exc).__name__}')
         raise ApiError(503, 'No pudimos borrar el ingreso') from None

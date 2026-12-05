@@ -54,6 +54,11 @@ class IncomeRouteTests(unittest.TestCase):
         status, listed = self.call('DELETE', f"/v1/finance/income-entries/{entry['month']}/{entry['id']}")
         self.assertEqual((status, listed['entries']), (200, []))
 
+    def test_the_old_monthly_total_can_be_removed(self):
+        self.table.put_item(Item={'pk': 'USER#owner', 'sk': 'FINANCE_INCOME#2026-01', 'amount': '5.00'})
+        status, listed = self.call('DELETE', '/v1/finance/income-entries/2026-01/total')
+        self.assertEqual((status, listed['monthly_totals']), (200, []))
+
     def test_another_account_cannot_read_or_write(self):
         self.assertEqual(self.call('GET', '/v1/finance/income-entries', user='other')[0], 403)
         self.assertEqual(self.call('POST', '/v1/finance/income-entries', {}, user='other')[0], 403)

@@ -1,23 +1,21 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import './styles.css'
-import './premium.css'
+import './app.css'
 import { TicketSplitter } from './ticket_splitter/TicketSplitter'
-import { EtlOverview } from './etl-overview'
 import { ProductNavigation } from './product-navigation'
 import { FinancialBalance } from './financial-balance'
 import { FinancialInsights } from './financial-insights'
 import { FinancialData } from './financial-data'
 import { PersonalProfile } from './personal-profile'
 import { FinanceChat } from './finance-chat'
-import { UnifiedLanding } from './unified-landing'
+import { Landing } from './landing'
 import { UnifiedDashboard } from './unified-dashboard'
 import { legacyWorkspaceView, loginDestination, workspacePaths } from './workspace-routing'
 import { landingArea, personalFinanceAnchor } from './landing-navigation'
-import './unified-theme.css'
 import { createAuthSession } from './auth-session'
 import { argentinaDate, expenseDate, householdMonth } from './household'
 import { MerchantMappings } from './merchant-mappings'
+import { Modal, PageHead } from './ui'
 
 if ('serviceWorker' in navigator) {
   const wasControlled = Boolean(navigator.serviceWorker.controller)
@@ -31,8 +29,7 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => { void navigator.serviceWorker.register('/sw.js').catch(() => { /* The app still works without offline caching. */ }) })
 }
 
-type View = 'welcome' | 'splitter' | 'home' | 'groups' | 'activity' | 'wallet' | 'settings' | 'gifts' | 'panorama' | 'etl' | 'balance' | 'insights' | 'data' | 'profile' | 'connections' | 'mappings'
-type Gift = { id: string; title: string; price: number; available: boolean; link?: string }
+type View = 'welcome' | 'splitter' | 'home' | 'groups' | 'settings' | 'panorama' | 'etl' | 'balance' | 'insights' | 'data' | 'movements' | 'salary' | 'investments' | 'profile' | 'connections' | 'mappings'
 type Expense = { title: string; category: string; amount: number; payer: string; date: string }
 type GroupSummary = { group_id: string; name: string; currency: string; role?: string; kind?: 'general' | 'household'; legacy_source_key?: string }
 type GroupMember = { user_id: string; display_name: string; role: string; active: boolean; claim_state: string }
@@ -94,14 +91,11 @@ async function api(path: string, method = 'GET', body?: unknown) {
   return session.request(path, method, body)
 }
 
-function Mark() { return <span className="mark"><i /><i /><i /><i /></span> }
-function Avatar({ name, tone = 'violet' }: { name: string; tone?: string }) { return <span className={`avatar ${tone}`}>{name.slice(0, 1).toUpperCase()}</span> }
-function Action({ icon, title, caption, onClick }: { icon: string; title: string; caption: string; onClick?: () => void }) { return <button className="list-action" onClick={onClick}><span className="action-icon">{icon}</span><span><strong>{title}</strong><small>{caption}</small></span><b>›</b></button> }
+function Avatar({ name }: { name: string }) { return <span className="avatar">{name.slice(0, 1).toUpperCase()}</span> }
 
 const viewPaths: Record<View, string> = {
   welcome: '/', splitter: '/dividir', ...workspacePaths,
-  activity: '/actividad', wallet: '/billetera', settings: '/ajustes',
-  gifts: '/regalos', etl: '/como-funciona', mappings: '/mapeos',
+  etl: '/como-funciona', mappings: '/mapeos',
 }
 function viewFromLocation(): View {
   const legacy = legacyWorkspaceView(window.location.pathname)
@@ -137,17 +131,8 @@ function App() {
     window.addEventListener('popstate', onPopState)
     return () => window.removeEventListener('popstate', onPopState)
   }, [])
-  const [overlay, setOverlay] = useState<'expense' | 'assistant' | 'pool' | 'premium' | null>(null)
+  const [overlay, setOverlay] = useState<'expense' | 'assistant' | 'premium' | null>(null)
   const [notice, setNotice] = useState('')
-  const [gifts, setGifts] = useState<Gift[]>([
-    { id: '1', title: 'Auriculares Sony WH-1000XM5', price: 579000, available: true },
-    { id: '2', title: 'Cafetera espresso compacta', price: 198000, available: false },
-    { id: '3', title: 'Clase de cerámica', price: 48000, available: true },
-  ])
-  const [expenses, setExpenses] = useState<Expense[]>([
-    { title: 'Birras en la terraza', category: 'Comida', amount: 14900, payer: 'Matías', date: '14 sep' },
-    { title: 'Uber de vuelta', category: 'Transporte', amount: 9800, payer: 'Betu', date: '14 sep' },
-  ])
   const [groups, setGroups] = useState<GroupSummary[]>([])
   const [groupsStatus, setGroupsStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [activeGroupId, setActiveGroupId] = useState('')
@@ -156,7 +141,6 @@ function App() {
   const [authMessage, setAuthMessage] = useState('')
   const [authError, setAuthError] = useState(false)
   const [authPending, setAuthPending] = useState(false)
-  const balance = useMemo(() => expenses.reduce((sum, expense) => sum + expense.amount, 0), [expenses])
   const notify = (message: string) => { setNotice(message); window.setTimeout(() => setNotice(''), 3200) }
   const authenticate = async (returnView: View = view) => {
     setAuthError(false); setAuthMessage(''); setAuthPending(true)
@@ -176,17 +160,12 @@ function App() {
   const openPremium = () => {
     if (authenticated) { setOverlay('premium'); return }
     sessionStorage.setItem('split_open_premium_after_login', 'true')
-    void authenticate('wallet')
+    void authenticate('settings')
   }
   const openExpense = (groupId = activeGroupId) => {
     if (!authenticated) { void authenticate('groups'); return }
     if (!groupId) { navigate('groups'); notify('Creá o elegí un grupo antes de cargar un gasto.'); return }
     setActiveGroupId(groupId); setOverlay('expense')
-  }
-  const reserve = async (gift: Gift) => {
-    if (!gift.available) return
-    try { await api(`/v1/groups/demo/events/fran-2026/wishlist/${gift.id}/reserve`, 'POST') } catch (e) { notify(e instanceof Error ? e.message : 'No disponible') ; return }
-    setGifts(items => items.map(item => item.id === gift.id ? { ...item, available: false } : item)); notify('Regalo reservado para este grupo. Los demás grupos ya no lo verán disponible.')
   }
   useEffect(() => {
     const callbackUrl = new URL(window.location.href)
@@ -246,42 +225,30 @@ function App() {
       .catch(error => notify(error instanceof Error ? error.message : 'No pudimos aceptar la invitación.'))
   }, [authenticated])
   return <main className={`product-root ${authenticated ? 'account-layout' : ''}`}>
-    <ProductNavigation area={view === 'home' ? 'home' : view === 'balance' || view === 'insights' || view === 'data' || view === 'panorama' ? 'personal' : view === 'connections' ? 'connections' : view === 'groups' || view === 'splitter' ? 'groups' : 'account'} authenticated={authenticated} onNavigate={navigate} onLogin={() => void authenticate(view === 'balance' ? 'balance' : 'home')} onLogout={signOut} onAssistant={() => setOverlay('assistant')} />
+    <ProductNavigation view={view} authenticated={authenticated} onNavigate={navigate} onLogin={() => void authenticate('home')} onLogout={signOut} onAssistant={() => setOverlay('assistant')} />
     {authPending && <section className="auth-feedback" role="status"><h2>Completando el acceso seguro…</h2><p>Esperá un momento. No cierres esta pestaña.</p></section>}
     {authError && <section className="auth-feedback" role="alert"><h2>No pudimos completar el acceso</h2><p>{authMessage}</p><div><button className="primary" onClick={() => void authenticate(view)}>Volver a ingresar</button><button className="outline" onClick={() => { setAuthError(false); setAuthMessage(''); navigate('welcome') }}>Volver al inicio</button></div></section>}
-    {view === 'welcome' || view === 'etl' || view === 'splitter' ? <>
-      {view === 'splitter' ? <section className="calculator-workspace" aria-label="División rápida"><TicketSplitter hideNavigation page="calculator" authenticated={authenticated} onLogin={() => void authenticate('home')} onNavigate={destination => navigate(destination === '/app' ? 'home' : 'welcome')} /></section> : <UnifiedLanding onStart={() => authenticated ? navigate('home') : void authenticate('home')} onDivide={() => navigate('splitter')} onLearn={() => navigate('etl')} />}
-      {view !== 'splitter' && <section id={personalFinanceAnchor} className="unified-personal" aria-label="Finanzas personales con ETL Expenses"><EtlOverview embedded onNavigate={navigate} onHome={() => navigate('welcome')} /></section>}
-    </> : <>
+    {view === 'welcome' || view === 'etl' ? <Landing onStart={() => authenticated ? navigate('home') : void authenticate('home')} onDivide={() => navigate('splitter')} />
+    : view === 'splitter' ? <section className="calculator-workspace" aria-label="Dividir una cuenta"><TicketSplitter authenticated={authenticated} onLogin={() => void authenticate('home')} onNavigate={destination => navigate(destination === '/app' ? 'home' : 'welcome')} /></section>
+    : <>
       <section className="shell">
-        {(view === 'balance' || view === 'insights' || view === 'data' || view === 'mappings' || view === 'panorama') && <nav className="finance-subnav" aria-label="Finanzas personales"><span>MIS FINANZAS</span><button aria-current={view === 'insights' ? 'page' : undefined} onClick={() => navigate('insights')}>Análisis de gastos</button><button aria-current={view === 'data' ? 'page' : undefined} onClick={() => navigate('data')}>Datos</button><button aria-current={view === 'mappings' ? 'page' : undefined} onClick={() => navigate('mappings')}>Mapeo de comercios</button><button aria-current={view === 'balance' ? 'page' : undefined} onClick={() => navigate('balance')}>Balance mensual</button><button aria-current={view === 'panorama' ? 'page' : undefined} onClick={() => navigate('panorama')}>Proyección y recurrentes</button></nav>}
-        {view === 'data' && <FinancialData authenticated={authenticated} api={api} onLogin={() => void authenticate('data')} onConnections={() => navigate('connections')} />}
+        {(view === 'data' || view === 'movements' || view === 'salary' || view === 'investments') && <FinancialData key={view} section={view} authenticated={authenticated} api={api} onLogin={() => void authenticate(view)} onConnections={() => navigate('connections')} />}
         {view === 'insights' && <FinancialInsights authenticated={authenticated} api={api} onLogin={() => void authenticate('insights')} onConnections={() => navigate('connections')} />}
         {view === 'balance' && <FinancialBalance authenticated={authenticated} api={api} onLogin={() => void authenticate('balance')} onConnections={() => navigate('connections')} />}
-        {view === 'home' && <UnifiedDashboard authenticated={authenticated} api={api} groups={groups} groupsStatus={groupsStatus} onLogin={() => void authenticate('home')} onFinance={() => navigate('balance')} onIncome={() => navigate('balance')} onGroups={id => { if (id) setActiveGroupId(id); navigate('groups') }} onExpense={() => openExpense()} onAssistant={() => setOverlay('assistant')} onConnections={() => navigate('connections')} />}
+        {view === 'home' && <UnifiedDashboard authenticated={authenticated} api={api} groups={groups} groupsStatus={groupsStatus} onLogin={() => void authenticate('home')} onBalance={() => navigate('balance')} onGroups={id => { if (id) setActiveGroupId(id); navigate('groups') }} onExpense={() => openExpense()} onConnections={() => navigate('connections')} />}
         {(view === 'profile' || view === 'connections' || view === 'settings') && <PersonalProfile section={view === 'connections' ? 'connections' : 'account'} authenticated={authenticated} api={api} onLogin={() => void authenticate(view)} onGroups={() => navigate('groups')} onAssistant={() => setOverlay('assistant')} />}
         {view === 'settings' && authenticated && <Settings notify={notify} onPremium={openPremium} />}
-        {view === 'mappings' && <MerchantMappings authenticated={authenticated} onLogin={() => void authenticate('mappings')} api={api} notify={notify} onBack={() => navigate('etl')} />}
+        {view === 'mappings' && <MerchantMappings authenticated={authenticated} onLogin={() => void authenticate('mappings')} api={api} notify={notify} onBack={() => navigate('data')} />}
         {view === 'groups' && <Groups initialGroupId={activeGroupId} authenticated={authenticated} onLogin={() => void authenticate('groups')} groups={groups} groupsStatus={groupsStatus} refreshSignal={groupRefresh} onRefresh={() => { setGroupsStatus('loading'); void api('/v1/groups').then(result => { if (!Array.isArray(result)) throw new Error('Respuesta inválida'); setGroups(result as GroupSummary[]); setGroupsStatus('ready'); setGroupRefresh(value => value + 1) }).catch(() => { setGroupsStatus('error'); notify('No pudimos actualizar tus grupos.') }) }} onSelectGroup={setActiveGroupId} onExpense={openExpense} />}
-        {view === 'panorama' && (authenticated ? <Panorama onConnections={() => navigate('connections')} /> : <section className="workspace-card"><h1>Proyección y recurrentes</h1><p>Ingresá para consultar tu historial.</p><button className="primary" onClick={() => void authenticate('panorama')}>Ingresar</button></section>)}
+        {view === 'panorama' && (authenticated ? <Panorama onConnections={() => navigate('connections')} /> : <section className="card gate"><h1>Proyección</h1><p className="muted">Ingresá para consultar tu historial.</p><button className="primary" onClick={() => void authenticate('panorama')}>Ingresar</button></section>)}
       </section>
     </>}
     {(notice || authMessage && !authError) && <div className="toast" role="status">{notice || authMessage}</div>}
-    {overlay === 'expense' && <ExpenseModal groupId={activeGroupId} close={() => setOverlay(null)} submit={expense => { setExpenses([expense, ...expenses]); setOverlay(null); notify('Gasto agregado y dividido en el grupo.') }} onSaved={() => setGroupRefresh(value => value + 1)} />}
-    {authenticated && <button className="assistant-fab" onClick={() => setOverlay('assistant')} aria-label="Abrir asistente financiero" aria-expanded={overlay === 'assistant'}>✧</button>}
+    {overlay === 'expense' && <ExpenseModal groupId={activeGroupId} close={() => setOverlay(null)} submit={() => { setOverlay(null); notify('Gasto agregado y dividido en el grupo.') }} onSaved={() => setGroupRefresh(value => value + 1)} />}
     {overlay === 'assistant' && authenticated && <FinanceChat api={api} close={() => setOverlay(null)} />}
     {overlay === 'premium' && <PremiumModal close={() => setOverlay(null)} notify={notify} />}
-    {overlay === 'pool' && <PoolModal poolId={new URLSearchParams(window.location.search).get('pool')} close={() => setOverlay(null)} />}
   </main>
 }
-
-function Home({ balance, onDivide, onExpense, onGroups, onPanorama, onGift }: { balance: number; onDivide: () => void; onExpense: () => void; onGroups: () => void; onPanorama: () => void; onGift: () => void }) { return <>
-  <div className="eyebrow">La cuenta del grupo <span>〰</span></div><h1>Que la plata<br /><em>no corte el plan.</em></h1>
-  <section className="hero-panel stagger"><div className="group-line"><div><span className="kicker">GRUPO ACTUAL</span><h2>Militantes del mood</h2></div><span className="members">♧ 4</span></div><div className="hero-actions"><button onClick={onExpense}>＋<span>Agregar gasto</span></button><button className="pink" onClick={onGift}>♔<span>Regalo de Fran</span></button></div><div className="balance"><span>MI BALANCE</span><strong>− {money.format(6175)}</strong><small>Te queda una liquidación pendiente</small></div><div className="settlement"><Avatar name="B" /><p><b>Betu</b> le debe a <b>matias.arbues7</b><strong>{money.format(6175)}</strong></p><button>Resolver →</button></div></section>
-  <section className="experience-switcher" aria-label="Elegí qué espacio abrir"><button className="experience-tile" onClick={onDivide}><span>✂</span><div><b>Ticket Splitter clásico</b><small>División rápida sin registro, guardada en este navegador</small></div><i>→</i></button><button className="experience-tile" onClick={onGroups}><span>♧</span><div><b>Gastos compartidos</b><small>Grupos, integrantes, balances y liquidaciones</small></div><i>→</i></button><button className="experience-tile personal" onClick={onPanorama}><span>⌁</span><div><b>Mis finanzas</b><small>Actividad personal y panorama del ETL</small></div><i>→</i></button></section>
-  <section className="feature-card"><span className="action-icon">⌘</span><div><h3>Tu plata, con memoria</h3><p>Gastos compartidos, tickets y hábitos en una sola vista.</p></div><button onClick={onPanorama}>Ver mi panorama <b>→</b></button></section>
-  <div className="metrics"><div><span>GASTO DEL GRUPO</span><strong>{money.format(balance)}</strong><small>últimos 7 días</small></div><div><span>PRÓXIMO HITO</span><strong>Fran · 21 sep</strong><small>Regalo en marcha</small></div></div>
-</> }
 
 function monthShort(value: string) {
   return new Intl.DateTimeFormat('es-AR', { month: 'short' }).format(new Date(`${value}T12:00:00`)).replace('.', '')
@@ -298,7 +265,7 @@ function Panorama({ onConnections }: { onConnections: () => void }) {
       if (result?.mode === 'live') {
         setForecast(result)
         setStatus('live')
-        setMessage(`Datos ETL agregados · ${result.period.months_observed} meses de historia.`)
+        setMessage(`Datos agregados · ${result.period.months_observed} meses de historia.`)
       } else {
         setStatus('unavailable')
         setMessage('La proyección aún no está habilitada para esta cuenta. Revisá tus fuentes en Conexiones.')
@@ -309,36 +276,25 @@ function Panorama({ onConnections }: { onConnections: () => void }) {
     }
   }
   useEffect(() => { void reload() }, [])
-  if (!forecast) return <section className="workspace-card"><span className="kicker">MIS FINANZAS</span><h1>Proyección y recurrentes</h1><p role="status">{status === 'loading' ? 'Cargando tu historial…' : message}</p><button className="outline" onClick={() => void reload()} disabled={status === 'loading'}>Reintentar</button>{status === 'unavailable' && <button className="text-link" onClick={onConnections}>Revisar conexiones →</button>}</section>
+  if (!forecast) return <div className="page"><PageHead title="Proyección" /><section className="card"><p role="status">{status === 'loading' ? 'Cargando tu historial…' : message}</p><div className="page-actions"><button className="outline" onClick={() => void reload()} disabled={status === 'loading'}>Reintentar</button>{status === 'unavailable' && <button className="text-link" onClick={onConnections}>Revisar conexiones</button>}</div></section></div>
   const maxHistory = Math.max(...forecast.monthly_history.map(item => item.amount), 1)
   const trend = forecast.forecast.trend_vs_last_month
+  const observed = forecast.period.months_observed
 
-  return <>
-    <div className="panorama-title"><div><span className="kicker">ESPACIO PERSONAL · ETL</span><h1>Tu flujo de plata,<br /><em>antes de que pase.</em></h1><p>Una proyección mensual construida con los gastos que ya registraste.</p></div><button className="sync-button" onClick={() => void reload()} disabled={status === 'loading'}>{status === 'loading' ? 'Sincronizando…' : '↻ Sincronizar panorama'}</button></div>
-    <div className={`forecast-status ${status}`}><span>{status === 'live' ? '●' : '◌'}</span>{message}</div>
-
-    <section className="signal-flow" aria-label="Flujo de señales del ETL">
-      <div className="signal-copy"><span className="kicker">SEÑALES QUE SUMAN</span><h2>Del movimiento<br />a la claridad.</h2><p>El panorama no te pide cargar todo de nuevo: ordena las señales que ya llegan a tu sistema.</p></div>
-      <div className="signal-sources">
-        <article><span>✉</span><div><b>Correo</b><small>Comprobantes y avisos</small></div><i>→</i></article>
-        <article><span>▤</span><div><b>Tickets</b><small>Fotos y PDFs procesados</small></div><i>→</i></article>
-        <article><span>◉</span><div><b>Telegram</b><small>Voz y gastos manuales</small></div><i>→</i></article>
-      </div>
-      <div className="signal-core"><Mark /><span>ETL</span><small>normaliza</small></div>
-      <div className="signal-output"><span className="kicker">{new Date(`${forecast.period.forecast_month.slice(0, 7)}-01T12:00:00`).toLocaleDateString('es-AR', { month: 'long', year: 'numeric' })}</span><b>Flujo previsto</b><strong>{money.format(forecast.forecast.monthly_total)}</strong><small>{forecast.period.months_observed} meses de señales comparables</small><div><i style={{ width: `${Math.min((forecast.forecast.recurring_total / Math.max(forecast.forecast.monthly_total, 1)) * 100, 100)}%` }} /></div></div>
+  return <div className="page">
+    <PageHead title="Proyección" description={`Estimación de ${new Date(`${forecast.period.forecast_month.slice(0, 7)}-01T12:00:00`).toLocaleDateString('es-AR', { month: 'long', year: 'numeric' })} a partir de ${observed} meses de historial. Confianza ${forecast.forecast.confidence}.`}><button className="outline" onClick={() => void reload()}>Actualizar</button></PageHead>
+    <section className="stats">
+      <article><span>Cierre estimado del mes</span><strong>{money.format(forecast.forecast.projected_month_end)}</strong><small>Ya registrado: {money.format(forecast.forecast.current_month_spent)}{trend === null ? '' : ` · ${trend > 0 ? '+' : ''}${(trend * 100).toFixed(0)}% vs. mes anterior`}</small></article>
+      <article><span>Promedio mensual</span><strong>{money.format(forecast.forecast.monthly_total)}</strong></article>
+      <article><span>Recurrente</span><strong>{money.format(forecast.forecast.recurring_total)}</strong><small>Pagos que se repiten</small></article>
+      <article><span>Variable</span><strong>{money.format(forecast.forecast.flexible_total)}</strong></article>
     </section>
-
-    <section className="forecast-grid">
-      <article className="forecast-hero"><div><span className="kicker">PROYECCIÓN DEL MES</span><strong>{money.format(forecast.forecast.projected_month_end)}</strong><p>Estimación de cierre usando tu ritmo actual y los últimos {forecast.period.months_observed} meses completos.</p></div><div className="forecast-orbit"><i /><i /><b>◔</b></div><footer><span>Ya registrado <b>{money.format(forecast.forecast.current_month_spent)}</b></span><span className={trend !== null && trend > 0 ? 'up' : ''}>{trend === null ? 'sin comparación' : `${trend > 0 ? '↗' : '↘'} ${Math.abs(trend * 100).toFixed(0)}% vs. mes anterior`}</span></footer></article>
-      <article className="cash-card"><span className="kicker">CAJA MENSUAL ESTIMADA</span><h2>Lo que suele<br />salir de tu cuenta.</h2><div className="cash-line"><span><i className="recurring-dot" />Recurrente</span><b>{money.format(forecast.forecast.recurring_total)}</b></div><div className="cash-line"><span><i className="flexible-dot" />Flexible</span><b>{money.format(forecast.forecast.flexible_total)}</b></div><div className="cash-total"><span>Promedio mensual</span><strong>{money.format(forecast.forecast.monthly_total)}</strong></div></article>
-      <article className="history-card"><header><div><span className="kicker">HISTORIAL</span><h2>Ritmo mensual</h2></div><span>{forecast.forecast.confidence} confianza</span></header><div className="history-bars">{forecast.monthly_history.map(item => <div key={item.month}><i style={{ height: `${Math.max((item.amount / maxHistory) * 100, 8)}%` }} title={money.format(item.amount)} /><span>{monthShort(item.month)}</span></div>)}</div></article>
-    </section>
-
-    <section className="panorama-detail-grid">
-      <article className="category-card"><header><div><span className="kicker">POR CATEGORÍA</span><h2>Tu base mensual</h2></div><span>promedio</span></header>{forecast.categories.map((item, index) => <div className="category-row" key={item.category}><span className={`category-swatch c${index}`} /><b>{item.category}</b><i><em style={{ width: `${Math.round(item.share * 100)}%` }} /></i><strong>{money.format(item.expected_monthly)}</strong></div>)}</article>
-      <article className="recurring-card"><header><div><span className="kicker">RECURRENTES DETECTADOS</span><h2>Pagos que vuelven</h2></div><span>◌ {forecast.recurring.length}</span></header>{forecast.recurring.length ? forecast.recurring.map(item => <div className="recurring-row" key={`${item.merchant}-${item.category}`}><span>↻</span><div><b>{item.merchant}</b><small>{item.category} · {item.months_observed}/{forecast.period.months_observed} meses</small></div><strong>{money.format(item.expected_monthly)}</strong></div>) : <p className="empty-state">Con más meses de historia vamos a poder identificar tus gastos recurrentes.</p>}<footer>Los recurrentes se infieren por su repetición. Podés revisarlos antes de tomarlos como compromiso fijo.</footer></article>
-    </section>
-  </>
+    <section className="card"><h2>Gasto mensual</h2><div className="history-bars">{forecast.monthly_history.map(item => <div key={item.month}><i style={{ height: `${Math.max((item.amount / maxHistory) * 100, 4)}%` }} title={money.format(item.amount)} /><span>{monthShort(item.month)}</span><span className="sr-only">{money.format(item.amount)}</span></div>)}</div></section>
+    <div className="two-col">
+      <section className="card"><h2>Promedio por categoría</h2><div>{forecast.categories.map(item => <div className="category-row" key={item.category}><span>{item.category}</span><i><em style={{ width: `${Math.round(item.share * 100)}%` }} /></i><strong>{money.format(item.expected_monthly)}</strong></div>)}</div></section>
+      <section className="card"><h2>Pagos recurrentes</h2>{forecast.recurring.length ? <div>{forecast.recurring.map(item => <div className="recurring-row" key={`${item.merchant}-${item.category}`}><div><b>{item.merchant}</b><small>{item.category} · {item.months_observed} de {observed} meses</small></div><strong>{money.format(item.expected_monthly)}</strong></div>)}</div> : <p className="empty-state">Con más meses de historial vamos a poder identificarlos.</p>}<small>Se detectan porque se repiten; revisalos antes de darlos por fijos.</small></section>
+    </div>
+  </div>
 }
 
 function Groups({ initialGroupId, authenticated, onLogin, groups, groupsStatus, refreshSignal, onRefresh, onSelectGroup, onExpense }: { initialGroupId: string; authenticated: boolean; onLogin: () => void; groups: GroupSummary[]; groupsStatus: 'loading' | 'ready' | 'error'; refreshSignal: number; onRefresh: () => void; onSelectGroup: (groupId: string) => void; onExpense: (groupId: string) => void }) {
@@ -413,17 +369,17 @@ function Groups({ initialGroupId, authenticated, onLogin, groups, groupsStatus, 
   const household = householdMonth(groupExpenses, month, userId)
   const preciseMoney = (amount: number, currency = 'ARS') => /^[A-Z]{3}$/.test(currency) ? new Intl.NumberFormat('es-AR', { style: 'currency', currency, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount) : `${amount.toFixed(2)} ${currency}`
 
-  return <>
-    <div className="page-title"><div><span className="kicker">TU ESPACIO · GASTOS COMPARTIDOS</span><h1>Mis grupos</h1><p className="page-description">Dividí gastos, invitá integrantes y cerrá cuentas sin mezclarlo con tu balance personal.</p></div><button className="outline" onClick={startCreatingGroup}>{authenticated ? '＋ Crear grupo' : 'Ingresar'}</button></div>
+  return <div className="page">
+    <PageHead title="Grupos" description="Gastos compartidos, balances y liquidaciones."><button className="primary" onClick={startCreatingGroup}>{authenticated ? 'Crear grupo' : 'Ingresar'}</button></PageHead>
     {creating && <form className="group-create" onSubmit={createGroup}><label>Nombre del grupo<input autoFocus maxLength={80} value={groupName} onChange={event => setGroupName(event.target.value)} placeholder="Ej. Nuestra casa" required minLength={2} /></label><label>Tipo de grupo<select value={groupKind} onChange={event => setGroupKind(event.target.value as 'general' | 'household')}><option value="general">Otros gastos compartidos</option><option value="household">Convivencia</option></select></label><button className="primary" type="submit">Crear grupo</button><button type="button" className="outline" onClick={() => setCreating(false)}>Cancelar</button>{createError && <p className="form-error" role="alert">{createError}</p>}</form>}
-    {!authenticated && <section className="insight"><span>♧</span><div><h3>Ingresá para abrir tus grupos</h3><p>Acá vas a encontrar gastos divididos, integrantes, balances y liquidaciones.</p><button onClick={onLogin}>Ingresar →</button></div></section>}
+    {!authenticated && <section className="card gate"><h2>Ingresá para ver tus grupos</h2><p>Acá vas a encontrar gastos divididos, integrantes, balances y liquidaciones.</p><button className="primary" onClick={onLogin}>Ingresar</button></section>}
     {authenticated && groupsStatus === 'loading' && <p role="status">Cargando tus grupos…</p>}
     {authenticated && groupsStatus === 'error' && <p className="form-error" role="alert">No pudimos cargar tus grupos. <button className="outline" onClick={onRefresh}>Reintentar</button></p>}
-    {authenticated && groupsStatus === 'ready' && groups.length === 0 && !loading && <section className="insight"><span>♧</span><div><h3>Todavía no tenés grupos</h3><p>Creá uno para empezar a cargar gastos compartidos e invitar a tus amigos.</p><button onClick={() => setCreating(true)}>＋ Crear mi primer grupo</button></div></section>}
+    {authenticated && groupsStatus === 'ready' && groups.length === 0 && !loading && <section className="card gate"><h2>Todavía no tenés grupos</h2><p>Creá uno para empezar a cargar gastos compartidos e invitar a tus amigos.</p><button className="primary" onClick={() => setCreating(true)}>Crear mi primer grupo</button></section>}
     {authenticated && groups.length > 0 && <>
-      <section className="group-grid">{groups.map(group => <button className={`group-card ${group.group_id === selected?.group_id ? 'selected' : ''}`} onClick={() => { setSelectedId(group.group_id); onSelectGroup(group.group_id) }} key={group.group_id}><span className="orb cyan">♧</span><div><h2>{group.name}</h2><p>{group.kind === 'household' ? 'Convivencia' : group.legacy_source_key ? 'Grupo migrado · vinculá a sus miembros' : `Grupo activo · ${group.currency}`}</p></div><strong>{group.group_id === selected?.group_id ? 'Seleccionado' : 'Ver grupo'}</strong><i>→</i></button>)}</section>
+      <section className="group-grid">{groups.map(group => <button className={`group-card ${group.group_id === selected?.group_id ? 'selected' : ''}`} onClick={() => { setSelectedId(group.group_id); onSelectGroup(group.group_id) }} key={group.group_id}><div><h2>{group.name}</h2><p>{group.kind === 'household' ? 'Convivencia' : group.legacy_source_key ? 'Grupo migrado · vinculá a sus miembros' : `Grupo activo · ${group.currency}`}</p></div></button>)}</section>
       {selected && <section className="group-detail">
-        <header className="group-detail-head"><div><span className="kicker">{selected.kind === 'household' ? 'CONVIVENCIA' : 'DETALLE DEL GRUPO'}</span><h2>{selected.name}</h2><p>{members.length} integrantes · moneda {selected.currency}</p></div><div><button className="outline" onClick={createInvite}>↗ Invitar</button><button className="outline" onClick={() => onExpense(selected.group_id)}>＋ Agregar gasto</button>{selected.role === 'owner' && <button className="outline" onClick={() => void changeKind()}>{selected.kind === 'household' ? 'Marcar como grupo general' : 'Marcar como convivencia'}</button>}</div></header>
+        <header className="group-detail-head"><div><h2>{selected.name}</h2><p>{selected.kind === 'household' ? 'Convivencia · ' : ''}{members.length} integrantes · {selected.currency}</p></div><div><button className="outline" onClick={createInvite}>Invitar</button><button className="outline" onClick={() => onExpense(selected.group_id)}>Agregar gasto</button>{selected.role === 'owner' && <button className="outline" onClick={() => void changeKind()}>{selected.kind === 'household' ? 'Marcar como grupo general' : 'Marcar como convivencia'}</button>}</div></header>
         {inviteUrl && <div className="invite-link" role="status"><b>Link de invitación listo</b><input value={inviteUrl} readOnly aria-label="Link de invitación" /><small>Se copió al portapapeles si tu navegador lo permitió. Es de un solo uso y vence en 7 días.</small></div>}
         {inviteError && <p className="form-error" role="alert">{inviteError}</p>}
         {loading && <p className="empty-state" role="status">Cargando movimientos y balances…</p>}
@@ -432,20 +388,18 @@ function Groups({ initialGroupId, authenticated, onLogin, groups, groupsStatus, 
           {selected.kind === 'household' && <article className="group-subpanel"><h3>Gastos de convivencia</h3><label>Mes <input type="month" value={month} onChange={event => setMonth(event.target.value)} /></label>{household.currencies.length ? household.currencies.map(item => <p key={item.currency}>Total compartido: <strong>{preciseMoney(item.total, item.currency)}</strong>{userId && <> · Tu parte: <strong>{item.share === null ? 'Sin datos' : preciseMoney(item.share, item.currency)}</strong></>}</p>) : <p>No hay gastos de convivencia en este mes.</p>}<p>{household.count} gastos</p><p className="muted">Este resumen muestra los gastos cargados en este grupo.</p></article>}
           <div className="group-detail-grid"><article className="group-subpanel"><h3>Integrantes</h3>{members.length ? members.map(member => <div className="member-row" key={member.user_id}><Avatar name={member.display_name} /><div><b>{member.display_name}</b><small>{member.role === 'owner' ? 'Organizador' : 'Integrante'}{member.claim_state === 'pending' ? ' · pendiente de vincular Telegram' : ''}</small></div><span className="pill">{member.active ? 'Activo' : 'Inactivo'}</span></div>) : <p className="empty-state">No hay integrantes para mostrar.</p>}</article>
             <article className="group-subpanel"><h3>Balances</h3>{balances.length ? balances.map(([id, amount]) => <div className="balance-row" key={id}><span>{nameFor(id)}</span><strong className={Number(amount) > 0 ? 'credit' : 'debit'}>{Number(amount) > 0 ? 'recibe ' : 'debe '}{money.format(Math.abs(Number(amount)))}</strong></div>) : <p className="empty-state">Todos están al día por ahora.</p>}{settlement.settlements?.length ? <div className="settlement-list"><h4>Liquidaciones sugeridas</h4>{settlement.settlements.map((item, index) => <div className="balance-row" key={`${item.from_user_id}-${item.to_user_id}-${index}`}><span>{nameFor(item.from_user_id)} → {nameFor(item.to_user_id)}</span><strong>{money.format(Number(item.amount))}</strong></div>)}</div> : null}</article></div>
-          <article className="group-subpanel group-ledger"><h3>{selected.kind === 'household' ? 'Gastos del mes' : 'Gastos'} <span>{visibleExpenses.length}</span></h3>{visibleExpenses.length ? visibleExpenses.map(expense => <div className="expense" key={expense.expense_id}><span className="category c0">⌇</span><div><h3>{expense.description}</h3><p>{expense.category || 'Otro'} · {expenseDate(expense)}{(expense.payers?.length || expense.paid_by) ? ` · Pagó ${expense.payers?.map(payer => nameFor(payer.user_id)).join(', ') || nameFor(expense.paid_by || '')}` : ''}</p></div><strong>{preciseMoney(Number(expense.amount), expense.currency)}</strong></div>) : <p className="empty-state">No hay gastos para mostrar.</p>}</article>
+          <article className="group-subpanel group-ledger"><h3>{selected.kind === 'household' ? 'Gastos del mes' : 'Gastos'} <span>{visibleExpenses.length}</span></h3>{visibleExpenses.length ? visibleExpenses.map(expense => <div className="expense" key={expense.expense_id}><div><h3>{expense.description}</h3><p>{expense.category || 'Otro'} · {expenseDate(expense)}{(expense.payers?.length || expense.paid_by) ? ` · Pagó ${expense.payers?.map(payer => nameFor(payer.user_id)).join(', ') || nameFor(expense.paid_by || '')}` : ''}</p></div><strong>{preciseMoney(Number(expense.amount), expense.currency)}</strong></div>) : <p className="empty-state">No hay gastos para mostrar.</p>}</article>
         </>}
       </section>}
     </>}
-  </>
+  </div>
 }
 
 function Activity({ expenses }: { expenses: Expense[] }) { return <><div className="page-title"><div><span className="kicker">TODO EN ORDEN</span><h1>Actividad</h1></div><button className="outline">⇩ Exportar</button></div><div className="filters"><input placeholder="Buscar gastos…" /><button className="selected">Todos</button><button>Comida</button><button>Transporte</button><button>Compras</button></div><section className="total-bar"><span>Total gastado</span><strong>{money.format(expenses.reduce((a, e) => a + e.amount, 0))}</strong></section><div className="timeline">{expenses.map((expense, index) => <article className="expense" key={`${expense.title}${index}`}><span className={`category c${index}`}>{expense.category === 'Comida' ? '⌇' : '⌁'}</span><div><h3>{expense.title}</h3><p>{expense.category} · {expense.date}</p></div><div><strong>{money.format(expense.amount)}</strong><p>Pagó {expense.payer}</p></div></article>)}</div></> }
 
-function Wallet({ onPremium }: { onPremium: () => void }) { return <><div className="page-title"><div><span className="kicker">TU RESUMEN FINANCIERO</span><h1>Mi billetera</h1></div><button className="outline">⚙ Ajustes</button></div><section className="wallet-banner"><div><span className="crown">♔</span><span className="kicker">PLAN GRATUITO</span><h2>Tu dinero ya habla.<br />Escuchalo completo.</h2><p>Wallet Premium suma patrones, historial ilimitado y exportaciones.</p></div><div className="wallet-stats"><span>5</span><p>escaneos<br />restantes</p></div><button onClick={onPremium}>Ver plan Premium <b>→</b></button></section><section className="blurred-ledger"><div><span>INGRESOS</span><strong>$ 1.820.000</strong></div><div><span>GASTOS</span><strong>$ 928.400</strong></div><div><span>AHORRO</span><strong>$ 891.600</strong></div></section></> }
+function Wallet({ onPremium }: { onPremium: () => void }) { return <><div className="page-title"><div><span className="kicker">TU RESUMEN FINANCIERO</span><h1>Mi billetera</h1></div><button className="outline">⚙ Ajustes</button></div><section className="wallet-banner"><div><span className="crown">♔</span><span className="kicker">PLAN GRATUITO</span><h2>Tu dinero ya habla.<br />Escuchalo completo.</h2><p>Wallet Premium suma patrones, historial ilimitado y exportaciones.</p></div><div className="wallet-stats"><span>5</span><p>escaneos<br />restantes</p></div><button onClick={onPremium}>Ver plan Premium</button></section><section className="blurred-ledger"><div><span>INGRESOS</span><strong>$ 1.820.000</strong></div><div><span>GASTOS</span><strong>$ 928.400</strong></div><div><span>AHORRO</span><strong>$ 891.600</strong></div></section></> }
 
-function Settings({ notify, onPremium }: { notify: (message: string) => void; onPremium: () => void }) { return <section className="workspace-card"><h2>Plan y cobros</h2><p>Accedé al checkout existente o conectá tu cuenta de Mercado Pago para recibir aportes. Estas acciones requieren configuración del servicio; no se activan al iniciar sesión.</p><div className="dashboard-actions"><button className="outline" onClick={onPremium}>Ver suscripción</button><button className="outline" onClick={() => { api('/v1/mercadopago/oauth/start', 'POST').then((result: any) => { if (result?.authorization_url) window.location.href = result.authorization_url; else notify('El servicio no devolvió un enlace para conectar Mercado Pago.') }).catch(() => notify('No pudimos iniciar la conexión con Mercado Pago.')) }}>Conectar Mercado Pago ↗</button></div></section> }
-
-function Gifts({ gifts, reserve, onBack, onPool }: { gifts: Gift[]; reserve: (gift: Gift) => void; onBack: () => void; onPool: () => void }) { return <><button className="back" onClick={onBack}>← Volver a grupos</button><div className="gift-hero"><span className="kicker">CUMPLEAÑOS · 21 SEP</span><h1>El regalo de<br /><em>Fran.</em></h1><p>Su wishlist es una sola, aunque esté en varios grupos. Sin regalos repetidos.</p></div><section className="pool-progress"><div><span>POOL ACTIVO</span><strong>$ 32.000 <small>de $ 48.000</small></strong></div><div className="progress"><i /></div><button onClick={onPool}>Aportar al pool →</button></section><div className="wishlist-head"><div><h2>Wishlist de Fran</h2><p>Solo Fran puede editar esta lista.</p></div><span className="privacy">◌ sin spoilers</span></div><div className="gift-list">{gifts.map(gift => <article className={`gift ${!gift.available ? 'reserved' : ''}`} key={gift.id}><div className="gift-visual">{gift.title.includes('Auriculares') ? '◖◗' : gift.title.includes('Cafetera') ? '♨' : '◒'}</div><div><h3>{gift.title}</h3><p>{money.format(gift.price)}</p>{!gift.available && <small>Este regalo ya fue elegido</small>}</div><button disabled={!gift.available} onClick={() => reserve(gift)}>{gift.available ? 'Elegir regalo' : 'No disponible'}</button></article>)}</div></> }
+function Settings({ notify, onPremium }: { notify: (message: string) => void; onPremium: () => void }) { return <section className="card" style={{ marginTop: 16 }}><h2>Plan y cobros</h2><p className="muted">Estas acciones requieren que el servicio de pagos esté configurado.</p><div className="page-actions"><button className="outline" onClick={onPremium}>Ver suscripción</button><button className="outline" onClick={() => { api('/v1/mercadopago/oauth/start', 'POST').then((result: any) => { if (result?.authorization_url) window.location.href = result.authorization_url; else notify('El servicio no devolvió un enlace para conectar Mercado Pago.') }).catch(() => notify('No pudimos iniciar la conexión con Mercado Pago.')) }}>Conectar Mercado Pago</button></div></section> }
 
 function ExpenseModal({ groupId, close, submit, onSaved }: { groupId: string; close: () => void; submit: (expense: Expense) => void; onSaved: () => void }) {
   const [amount, setAmount] = useState(''); const [description, setDescription] = useState(''); const [members, setMembers] = useState<GroupMember[]>([]); const [participants, setParticipants] = useState<string[]>([]); const [error, setError] = useState(''); const [saving, setSaving] = useState(false)
@@ -465,7 +419,7 @@ function ExpenseModal({ groupId, close, submit, onSaved }: { groupId: string; cl
     } catch (e) { setError(e instanceof Error ? e.message : 'No se pudo guardar el gasto.') }
     finally { setSaving(false) }
   }
-  return <Modal title="Nuevo gasto" subtitle="El monto se divide en partes iguales entre las personas seleccionadas." close={close}><form className="expense-form" onSubmit={send}><label>Monto<input autoFocus value={amount} onChange={e => setAmount(e.target.value.replace(/[^0-9.,]/g, ''))} placeholder="$ 0" inputMode="decimal" required /></label><label>Descripción<input value={description} onChange={e => setDescription(e.target.value)} placeholder="¿Qué pagaron?" required /></label><label>Fecha<input type="date" value={expenseDateValue} onChange={event => setExpenseDateValue(event.target.value)} required /></label><label>¿Quién pagó?<select value={paidBy} onChange={event => setPaidBy(event.target.value)}><option value="">Yo</option>{members.filter(member => member.active).map(member => <option key={member.user_id} value={member.user_id}>{member.display_name}</option>)}</select></label><fieldset><legend>Dividir entre</legend>{members.length ? members.filter(member => member.active || member.claim_state === 'pending').map(member => <label className="member-check" key={member.user_id}><input type="checkbox" checked={participants.includes(member.user_id)} onChange={event => setParticipants(current => event.target.checked ? [...current, member.user_id] : current.filter(id => id !== member.user_id))} /><Avatar name={member.display_name} /> {member.display_name}</label>) : <p className="empty-state">Cargando integrantes…</p>}</fieldset>{error && <p className="form-error" role="alert">{error}</p>}<button className="primary" type="submit" disabled={saving || members.length === 0}>{saving ? 'Guardando…' : 'Confirmar gasto'} <b>→</b></button></form></Modal>
+  return <Modal title="Nuevo gasto" subtitle="El monto se divide en partes iguales entre las personas seleccionadas." close={close}><form className="expense-form" onSubmit={send}><label>Monto<input autoFocus value={amount} onChange={e => setAmount(e.target.value.replace(/[^0-9.,]/g, ''))} placeholder="$ 0" inputMode="decimal" required /></label><label>Descripción<input value={description} onChange={e => setDescription(e.target.value)} placeholder="¿Qué pagaron?" required /></label><label>Fecha<input type="date" value={expenseDateValue} onChange={event => setExpenseDateValue(event.target.value)} required /></label><label>¿Quién pagó?<select value={paidBy} onChange={event => setPaidBy(event.target.value)}><option value="">Yo</option>{members.filter(member => member.active).map(member => <option key={member.user_id} value={member.user_id}>{member.display_name}</option>)}</select></label><fieldset><legend>Dividir entre</legend>{members.length ? members.filter(member => member.active || member.claim_state === 'pending').map(member => <label className="member-check" key={member.user_id}><input type="checkbox" checked={participants.includes(member.user_id)} onChange={event => setParticipants(current => event.target.checked ? [...current, member.user_id] : current.filter(id => id !== member.user_id))} /><Avatar name={member.display_name} /> {member.display_name}</label>) : <p className="empty-state">Cargando integrantes…</p>}</fieldset>{error && <p className="form-error" role="alert">{error}</p>}<button className="primary" type="submit" disabled={saving || members.length === 0}>{saving ? 'Guardando…' : 'Confirmar gasto'}</button></form></Modal>
 }
 
 
@@ -536,8 +490,8 @@ function PremiumModal({ close, notify }: { close: () => void; notify: (message: 
     return () => { active = false; cardForm?.unmount?.() }
   }, [])
 
-  return <Modal title="Subirse a Premium" subtitle="$3.000 ARS / mes · 60 días sin cargo" close={close}>
-    <section className="premium-in-modal"><span className="crown">♔</span><h2>Más señal. Menos fricción.</h2><ul><li>30 escaneos de tickets por mes</li><li>Wallet personal completa</li><li>Exportar a CSV e historial ilimitado</li><li>Soporte prioritario</li></ul></section>
+  return <Modal title="Plan Premium" subtitle="$3.000 ARS / mes · 60 días sin cargo" close={close}>
+    <section className="premium-in-modal"><h3>Incluye</h3><ul><li>30 escaneos de tickets por mes</li><li>Wallet personal completa</li><li>Exportar a CSV e historial ilimitado</li><li>Soporte prioritario</li></ul></section>
     <form id="premium-card-checkout" className="mp-card-form" onSubmit={event => event.preventDefault()}>
       <label className="mp-field">Número de tarjeta<div id="premium-card-number" className="mp-card-frame" /></label>
       <div className="mp-field-row"><label className="mp-field">Vencimiento<div id="premium-card-expiry" className="mp-card-frame" /></label><label className="mp-field">Código de seguridad<div id="premium-card-security" className="mp-card-frame" /></label></div>
@@ -548,47 +502,9 @@ function PremiumModal({ close, notify }: { close: () => void; notify: (message: 
       <small>Los datos de tarjeta se capturan en campos seguros de Mercado Pago; Split solo recibe el token temporal.</small>
       {formLoading && <p className="mp-form-status" role="status">Cargando formulario seguro…</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
-      <button className="primary" type="submit" disabled={!mercadoPagoPublicKey || formLoading || submitting}>{submitting ? 'Enviando a Mercado Pago…' : 'Activar 60 días gratis'} <b>→</b></button>
+      <button className="primary" type="submit" disabled={!mercadoPagoPublicKey || formLoading || submitting}>{submitting ? 'Enviando a Mercado Pago…' : 'Activar 60 días gratis'}</button>
     </form>
   </Modal>
 }
-
-function PoolModal({ poolId, close }: { poolId: string | null; close: () => void }) {
-  const [amount, setAmount] = useState('5000')
-  const [error, setError] = useState('')
-  const [redirecting, setRedirecting] = useState(false)
-  const isRealPool = Boolean(poolId)
-
-  const contribute = async () => {
-    setError('')
-    const contributionAmount = Number(amount)
-    if (!Number.isFinite(contributionAmount) || contributionAmount <= 0) {
-      setError('Ingresá un monto mayor a $0.')
-      return
-    }
-    if (!poolId) {
-      setError('Este pool es una vista de ejemplo. Para pagar, abrí un pool creado dentro de un grupo real.')
-      return
-    }
-    if (!apiBase) {
-      setError('Falta configurar la API de Split. Intentá nuevamente cuando la app esté desplegada.')
-      return
-    }
-
-    setRedirecting(true)
-    try {
-      const result = await api(`/v1/pools/${encodeURIComponent(poolId)}/checkout`, 'POST', { amount: contributionAmount }) as { checkout_url?: string } | null
-      if (!result?.checkout_url) throw new Error('No pudimos obtener el link de pago de Mercado Pago.')
-      window.location.assign(result.checkout_url)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'No pudimos iniciar el pago. Verificá que el organizador haya conectado Mercado Pago.')
-      setRedirecting(false)
-    }
-  }
-
-  return <Modal title="Aportar al regalo" subtitle="El dinero se acredita directo al organizador" close={close}><div className="pool-modal"><span className="pool-icon">♔</span><h2>Auriculares para Fran</h2><p>Juntamos $32.000 de $48.000. Tu aporte no queda guardado en Split.</p><label>Tu aporte<input value={amount} onChange={e => setAmount(e.target.value.replace(/[^0-9]/g, ''))} inputMode="numeric" disabled={redirecting} /></label>{!isRealPool && <small>Este ejemplo todavía no está asociado a un pool real.</small>}{error && <p className="form-error" role="alert">{error}</p>}<button className="primary" onClick={() => void contribute()} disabled={redirecting}>{redirecting ? 'Abriendo Mercado Pago…' : 'Pagar con Mercado Pago'} <b>↗</b></button><small>El pago lo recibe quien organiza este regalo.</small></div></Modal>
-}
-
-function Modal({ title, subtitle, close, children, wide = false }: { title: string; subtitle?: string; close: () => void; children: ReactNode; wide?: boolean }) { return <div className="modal-backdrop" role="presentation"><section className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}><button className="close" onClick={close} aria-label="Cerrar">×</button><header><h2>{title}</h2>{subtitle && <p>{subtitle}</p>}</header>{children}</section></div> }
 
 createRoot(document.getElementById('root')!).render(<App />)

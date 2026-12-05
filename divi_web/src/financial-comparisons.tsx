@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import { ExportMenu, type ExportColumn } from './export-menu'
-import './phase1.css'
 
 type Api = (path: string, method?: string, body?: unknown) => Promise<unknown>
 type Item = {
