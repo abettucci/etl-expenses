@@ -41,6 +41,7 @@ import fx as fx_rates
 import alert_settings
 import period_comparisons
 import payslip
+import income_entries
 import balanz
 from forecast import payment_methods_query
 from merchant_mappings import (
@@ -626,12 +627,11 @@ def _payslip_items(identity: dict[str, str]) -> list[dict[str, Any]]:
     return [_from_dynamo(item) for item in result.get("Items", [])]
 
 
-def payslips_upload(identity: dict[str, str], payload: Any) -> dict[str, Any]:
-    _owner_only(identity)
-    if not isinstance(payload, dict) or not isinstance(payload.get("pdf_base64"), str):
-        raise ApiError(400, "Subí el recibo como archivo PDF")
+def _pdf_text(value: Any) -> str:
+    if not isinstance(value, str) or not value:
+        raise ApiError(400, "Subí el archivo en PDF")
     try:
-        raw = base64.b64decode(payload["pdf_base64"], validate=True)
+        raw = base64.b64decode(value, validate=True)
     except (ValueError, TypeError):
         raise ApiError(400, "El archivo no se pudo leer")
     if len(raw) > PAYSLIP_MAX_BYTES:
@@ -642,13 +642,16 @@ def payslips_upload(identity: dict[str, str], payload: Any) -> dict[str, Any]:
         from pypdf import PdfReader
         reader = PdfReader(io.BytesIO(raw))
         if len(reader.pages) > PAYSLIP_MAX_PAGES:
-            raise ApiError(400, "El PDF tiene más páginas de las esperadas para un recibo")
-        text = "\n".join(page.extract_text() or "" for page in reader.pages)
+            raise ApiError(400, "El PDF tiene más páginas de las esperadas")
+        return "\n".join(page.extract_text() or "" for page in reader.pages)
     except ApiError:
         raise
     except Exception as exc:
-        print(f"payslip_pdf_read_failed: {type(exc).__name__}")
+        print(f"income_pdf_read_failed: {type(exc).__name__}")
         raise ApiError(400, "No pude leer el texto del PDF") from exc
+
+
+def _store_payslip(identity: dict[str, str], text: str) -> dict[str, Any]:
     try:
         slip = payslip.parse_payslip(text)
     except payslip.PayslipError as exc:
@@ -659,7 +662,115 @@ def payslips_upload(identity: dict[str, str], payload: Any) -> dict[str, Any]:
         "uploaded_at": now(),
     }))
     put_audit(identity["user_id"], "finance.payslip.saved", slip["period"])
+    return slip
+
+
+def payslips_upload(identity: dict[str, str], payload: Any) -> dict[str, Any]:
+    _owner_only(identity)
+    _store_payslip(identity, _pdf_text(payload.get("pdf_base64") if isinstance(payload, dict) else None))
     return payslips_list(identity)
+
+
+def _argentina_today():
+    return datetime.now(ZoneInfo('America/Argentina/Buenos_Aires')).date()
+
+
+def _income_table(identity: dict[str, str]):
+    """Same account rule as the monthly total: the owner, or a user with Gmail connected."""
+    enabled, owner_sub = finance_owner_config()
+    if enabled and owner_sub and hmac.compare_digest(identity['user_id'], owner_sub):
+        return table
+    try:
+        connected = connections_table is not None and bool(user_integrations._connection(connections_table, identity['user_id'], 'gmail').get('secret_arn'))
+    except Exception as exc:
+        print(f'income_connection_read_failed: {type(exc).__name__}')
+        raise ApiError(503, 'No pudimos verificar tu cuenta ahora') from None
+    if not connected:
+        raise ApiError(403, 'Tu cuenta todavía no tiene una fuente financiera vinculada')
+    return connections_table
+
+
+def _income_rows(source, user_id: str, prefix: str) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    kwargs: dict[str, Any] = {'KeyConditionExpression': Key('pk').eq(f"USER#{user_id}") & Key('sk').begins_with(prefix),
+                              'ConsistentRead': True}
+    while True:
+        result = source.query(**kwargs)
+        items.extend(row for row in result.get('Items', []) if str(row.get('sk', '')).startswith(prefix))
+        if 'LastEvaluatedKey' not in result:
+            return items
+        kwargs['ExclusiveStartKey'] = result['LastEvaluatedKey']
+
+
+def income_list(identity: dict[str, str]) -> dict[str, Any]:
+    source = _income_table(identity)
+    try:
+        entries = _income_rows(source, identity['user_id'], income_entries.PREFIX)
+        totals = _income_rows(source, identity['user_id'], 'FINANCE_INCOME#')
+    except Exception as exc:
+        print(f'income_read_failed: {type(exc).__name__}')
+        raise ApiError(503, 'No pudimos leer tus ingresos ahora') from None
+    return {
+        'entries': sorted((income_entries.public(item) for item in entries), key=lambda e: e['date'], reverse=True),
+        'monthly_totals': [{'month': row['sk'].split('#', 1)[1], 'amount': float(row['amount'])} for row in totals],
+        'currency': 'ARS',
+    }
+
+
+def income_preview(identity: dict[str, str], payload: Any) -> dict[str, Any]:
+    """Reads a PDF and proposes the fields. Nothing is stored until the person confirms."""
+    _income_table(identity)
+    text = _pdf_text(payload.get("file_base64") if isinstance(payload, dict) else None)
+    try:
+        slip = payslip.parse_payslip(text)
+    except payslip.PayslipError:
+        guess = income_entries.suggest_from_text(text, today=_argentina_today())
+        return {'kind': 'receipt', 'draft': {**guess, 'type': 'payment', 'description': ''}}
+    today = _argentina_today().isoformat()
+    when = slip.get('pay_date') or f"{slip['period']}-28"
+    return {'kind': 'payslip', 'draft': {'date': min(when, today), 'amount': f"{Decimal(str(slip['net'])):.2f}", 'type': 'salary',
+                                         'description': f"Sueldo {slip['period_label']}"[:80]}}
+
+
+def income_add(identity: dict[str, str], payload: Any) -> dict[str, Any]:
+    source = _income_table(identity)
+    try:
+        entry = income_entries.validate(payload, today=_argentina_today())
+    except ValueError as exc:
+        raise ApiError(400, str(exc)) from None
+    entry_id, origin = None, 'manual'
+    if payload.get('payslip_base64'):
+        _owner_only(identity)
+        slip = _store_payslip(identity, _pdf_text(payload['payslip_base64']))
+        entry_id, origin = f"payslip-{slip['period']}", 'payslip'
+    elif payload.get('source') == 'file':
+        origin = 'file'
+    try:
+        if entry_id:
+            # Uploading the same payslip again replaces its income instead of adding it twice.
+            for row in _income_rows(source, identity['user_id'], income_entries.PREFIX):
+                if row['sk'].endswith(f'#{entry_id}'):
+                    source.delete_item(Key={'pk': row['pk'], 'sk': row['sk']})
+        source.put_item(Item={'pk': f"USER#{identity['user_id']}", 'sk': income_entries.entry_key(entry, entry_id),
+                              **entry, 'source': origin, 'updated_at': now()})
+    except Exception as exc:
+        print(f'income_save_failed: {type(exc).__name__}')
+        raise ApiError(503, 'No pudimos guardar el ingreso') from None
+    put_audit(identity['user_id'], 'finance.income.added', entry['date'][:7])
+    return income_list(identity)
+
+
+def income_delete(identity: dict[str, str], month: str, entry_id: str) -> dict[str, Any]:
+    source = _income_table(identity)
+    if not income_entries.valid_ids(month, entry_id):
+        raise ApiError(400, 'Ingreso inválido')
+    try:
+        source.delete_item(Key={'pk': f"USER#{identity['user_id']}", 'sk': f'{income_entries.PREFIX}{month}#{entry_id}'})
+    except Exception as exc:
+        print(f'income_delete_failed: {type(exc).__name__}')
+        raise ApiError(503, 'No pudimos borrar el ingreso') from None
+    put_audit(identity['user_id'], 'finance.income.deleted', month)
+    return income_list(identity)
 
 
 def payslips_list(identity: dict[str, str]) -> dict[str, Any]:
@@ -859,7 +970,8 @@ def finance_balance(identity: dict[str, str]) -> dict[str, Any]:
             try:
                 rows = user_integrations.gmail_expenses(connections_table, identity['user_id'])
                 result = connections_table.query(KeyConditionExpression=Key('pk').eq(f"USER#{identity['user_id']}") & Key('sk').begins_with('FINANCE_INCOME#'), ConsistentRead=True)
-                incomes = [{'month': row['sk'].split('#', 1)[1], 'amount': row['amount']} for row in result.get('Items', [])]
+                incomes = [{'month': row['sk'].split('#', 1)[1], 'amount': row['amount']} for row in result.get('Items', []) if row['sk'].startswith('FINANCE_INCOME#')]
+                incomes = income_entries.month_totals(incomes, _income_rows(connections_table, identity['user_id'], income_entries.PREFIX))
                 return build_gmail_balance(rows, incomes, today=datetime.now(ZoneInfo('America/Argentina/Buenos_Aires')).date(), incomplete=bool(connection.get('next_page_token')) or not connection.get('last_sync_at'))
             except Exception as exc:
                 print(f'gmail_balance_failed: {type(exc).__name__}')
@@ -872,8 +984,10 @@ def finance_balance(identity: dict[str, str]) -> dict[str, Any]:
                              Key('sk').between(f'FINANCE_INCOME#{start}', f'FINANCE_INCOME#{end}'),
                              ConsistentRead=True)
         incomes = [{'month': row['sk'].split('#', 1)[1], 'amount': row['amount']}
-                   for row in result.get('Items', [])]
-        return build_balance(forecast, incomes)
+                   for row in result.get('Items', []) if row['sk'].startswith('FINANCE_INCOME#')]
+        entries = [row for row in _income_rows(table, identity['user_id'], income_entries.PREFIX)
+                   if start <= income_entries.parse_key(row['sk'])[0] <= end]
+        return build_balance(forecast, income_entries.month_totals(incomes, entries))
     except Exception as exc:
         print(f'finance_balance_failed: {type(exc).__name__}')
         raise ApiError(503, 'No pudimos cargar el balance mensual') from None
@@ -2061,6 +2175,14 @@ def route(event: dict[str, Any]) -> dict[str, Any]:
         return response(200, alert_settings_put(identity, payload))
     if path == "/v1/finance/data/preview" and method == "GET":
         return response(200, finance_data_preview(identity, event.get("queryStringParameters") or {}))
+    if path == '/v1/finance/income-entries' and method == 'GET':
+        return response(200, income_list(identity))
+    if path == '/v1/finance/income-entries' and method == 'POST':
+        return response(201, income_add(identity, payload))
+    if path == '/v1/finance/income-entries/preview' and method == 'POST':
+        return response(200, income_preview(identity, payload))
+    if len(segments) == 5 and segments[:3] == ['v1', 'finance', 'income-entries'] and method == 'DELETE':
+        return response(200, income_delete(identity, segments[3], segments[4]))
     if path == '/v1/finance/balance' and method == 'GET':
         return response(200, finance_balance(identity))
     if len(segments) == 4 and segments[:3] == ['v1', 'finance', 'income'] and method == 'PUT':
