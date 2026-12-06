@@ -307,3 +307,4 @@ label.mapping-search{flex-direction:row;align-items:center}
 #ticket-splitter :is(input,select):not([type=checkbox]):not([type=radio]):not([aria-label="Nombre de la división"]){background:var(--surface);border:1px solid var(--line-2);border-radius:8px}
 .month-chart>div>span:not(.sr-only){white-space:nowrap}
 @media(max-width:520px){.stats,.balance-metrics,.balance-averages,.insight-kpis,.metrics{grid-template-columns:1fr 1fr}.stats>article,.balance-metrics>article,.insight-kpis>article{padding:12px}:is(.stats,.balance-metrics,.balance-averages,.insight-kpis) strong{font-size:18px}.balance-averages{grid-template-columns:1fr}}
+.income-chart{width:100%;max-width:760px;height:auto;align-self:center}

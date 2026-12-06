@@ -127,6 +127,11 @@ const incomes = { currency: 'ARS', monthly_totals: [], entries: [
 
 export function handle(path, method) {
   const route = `${method} ${path}`
+  if (path === '/v1/finance/income/analysis') {
+    const steps = [{ from: '2026-09', to: '2026-10', months: 1, gross_change_pct: 2.5, net_change_pct: 2.5, inflation_pct: 2.7, real_change_pct: -0.2, beat_inflation: false, raise: true }, { from: '2026-10', to: '2026-11', months: 1, gross_change_pct: 3.7, net_change_pct: 3.7, inflation_pct: 2.4, real_change_pct: 1.3, beat_inflation: true, raise: true }]
+    const summary = { first_period: '2026-09', last_period: '2026-11', gross_growth_pct: 6.4, inflation_pct: 5.2, real_growth_pct: 1.1, raises_count: 2, largest_raise: steps[1], raise_months: ['2026-10', '2026-11'], months_beating_inflation: 1, months_compared: 2 }
+    return { count: 3, steps, raises: steps, largest_raise: steps[1], all_time: summary, year: { ...summary, year: 2026 } }
+  }
   if (route === 'POST /v1/finance/income-entries/preview') return { kind: 'payslip', draft: { date: '2026-11-28', amount: '2085000.00', type: 'salary', description: 'Sueldo Noviembre 2026' } }
   if (route === 'POST /v1/finance/income-entries') { incomes.entries.unshift({ id: `n${incomes.entries.length}`, month: '2026-12', date: '2026-12-05', amount: 100000, type: 'payment', description: 'Ingreso de prueba', source: 'manual' }); return incomes }
   if (path.startsWith('/v1/finance/income-entries')) return incomes
