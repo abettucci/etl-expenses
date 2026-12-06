@@ -29,7 +29,7 @@ const demo = {
       const url = new URL(request.url, 'http://localhost')
       if (url.pathname === '/sw.js') { response.setHeader('content-type', 'text/javascript'); response.end('self.registration.unregister()'); return }
       if (!url.pathname.startsWith('/mock/')) return next()
-      const body = handle(url.pathname.slice('/mock'.length), request.method)
+      const body = handle(url.pathname.slice('/mock'.length), request.method, url.searchParams)
       response.setHeader('content-type', 'application/json')
       if (body === undefined) { response.statusCode = 400; response.end(JSON.stringify({ error: 'La vista local no guarda cambios.' })); return }
       response.end(JSON.stringify(body))

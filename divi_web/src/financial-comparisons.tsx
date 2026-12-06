@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { periodTitle, type Period } from './period'
 import { ExportMenu, type ExportColumn } from './export-menu'
 
 type Api = (path: string, method?: string, body?: unknown) => Promise<unknown>
@@ -32,7 +33,7 @@ const pp = (v: number | null) => v === null ? '—' : `${v > 0 ? '+' : ''}${v.to
 const monthLabel = (m: string) => new Date(`${m}-01T12:00:00`).toLocaleDateString('es-AR', { month: 'short', year: '2-digit' }).replace('.', '')
 
 const TABLE_COLUMNS: ExportColumn[] = [
-  { key: 'name', label: 'Nombre' }, { key: 'current', label: 'Mes actual (parcial)' }, { key: 'avg_3m', label: 'Promedio 3 meses' },
+  { key: 'name', label: 'Nombre' }, { key: 'current', label: 'Período elegido' }, { key: 'avg_3m', label: 'Promedio 3 meses' },
   { key: 'avg_6m', label: 'Promedio 6 meses' }, { key: 'vs_avg_3m_abs', label: 'Vs 3 meses ARS' }, { key: 'vs_avg_3m_pct', label: 'Vs 3 meses %' },
   { key: 'vs_avg_6m_pct', label: 'Vs 6 meses %' }, { key: 'share_current', label: 'Share actual %' },
   { key: 'share_avg_3m', label: 'Share 3 meses %' }, { key: 'share_avg_6m', label: 'Share 6 meses %' }, { key: 'share_vs_avg_3m_pp', label: 'Share vs 3 meses (pp)' },
@@ -40,11 +41,11 @@ const TABLE_COLUMNS: ExportColumn[] = [
 
 type CompareKey = keyof Item
 const NOMINAL_COLUMNS: { key: CompareKey; label: string }[] = [
-  { key: 'name', label: 'Nombre' }, { key: 'current', label: 'Mes actual' }, { key: 'avg_3m', label: 'Prom. 3 meses' },
+  { key: 'name', label: 'Nombre' }, { key: 'current', label: 'Período' }, { key: 'avg_3m', label: 'Prom. 3 meses' },
   { key: 'vs_avg_3m_abs', label: 'Vs 3 meses' }, { key: 'avg_6m', label: 'Prom. 6 meses' }, { key: 'vs_avg_6m_pct', label: 'Vs 6 meses' },
 ]
 const SHARE_COLUMNS: { key: CompareKey; label: string }[] = [
-  { key: 'name', label: 'Nombre' }, { key: 'share_current', label: 'Share actual' }, { key: 'share_avg_3m', label: 'Share 3 meses' },
+  { key: 'name', label: 'Nombre' }, { key: 'share_current', label: 'Share período' }, { key: 'share_avg_3m', label: 'Share 3 meses' },
   { key: 'share_vs_avg_3m_pp', label: 'Vs 3 meses' }, { key: 'share_avg_6m', label: 'Share 6 meses' },
 ]
 
@@ -142,7 +143,7 @@ function MethodBars({ methods }: { methods: Named[] }) {
   </div>)}</div>
 }
 
-export function FinancialComparisons({ api }: { api: Api }) {
+export function FinancialComparisons({ api, period }: { api: Api; period: Period }) {
   const [report, setReport] = useState<Report | null>(null)
   const [error, setError] = useState('')
   const [dimension, setDimension] = useState<'categories' | 'merchants'>('categories')
@@ -151,9 +152,9 @@ export function FinancialComparisons({ api }: { api: Api }) {
 
   const load = () => {
     setError('')
-    api('/v1/finance/comparisons').then(r => setReport(r as Report)).catch(e => setError(e instanceof Error ? e.message : 'No pudimos cargar las comparaciones.'))
+    api(`/v1/finance/comparisons?from=${period.from}&to=${period.to}`).then(r => setReport(r as Report)).catch(e => setError(e instanceof Error ? e.message : 'No pudimos cargar las comparaciones.'))
   }
-  useEffect(load, [])  // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(load, [period.from, period.to])  // eslint-disable-line react-hooks/exhaustive-deps
 
   if (error) return <section className="insight-card"><h2>Comparaciones</h2><p role="alert" className="balance-error">{error}</p><button className="outline" onClick={load}>Reintentar</button></section>
   if (!report) return <section className="insight-card"><h2>Comparaciones</h2><p className="insight-empty">Calculando…</p></section>
@@ -172,9 +173,9 @@ export function FinancialComparisons({ api }: { api: Api }) {
           <button className={`outline ${mode === 'share' ? 'active-chip' : ''}`} onClick={() => setMode('share')}>% share</button>
         </div></div>
       <FxNote fx={report.fx} />
-      <p className="alert-note">Mes actual: {monthLabel(c.partial_month)}, día {c.days_elapsed} de {c.days_in_month}. Proyección del mes: {cash(c.projected_total)}. Los promedios son mensuales sobre los meses cerrados ({c.windows.avg_3m.length} y {c.windows.avg_6m.length}).</p>
+      <p className="alert-note">{periodTitle(period)} contra los {c.windows.avg_3m.length} y {c.windows.avg_6m.length} meses anteriores{period.from === period.to ? ' (promedio mensual)' : ', llevados a la misma cantidad de meses'}.</p>
       <ComparisonTable dimension={active} mode={mode} />
-      <ExportMenu title={`Comparaciones ${dimension === 'categories' ? 'categorías' : 'comercios'}`} filename={`comparaciones-${dimension}-${c.partial_month}`}
+      <ExportMenu title={`Comparaciones ${dimension === 'categories' ? 'categorías' : 'comercios'}`} key={`${dimension}-${period.from}-${period.to}`} filename={`comparaciones-${dimension}-${period.from}_${period.to}`}
         columns={TABLE_COLUMNS} rows={active.items as unknown as Record<string, unknown>[]} />
     </section>
 
@@ -189,10 +190,10 @@ export function FinancialComparisons({ api }: { api: Api }) {
     </section>
 
     <section className="insight-card">
-      <h2>Medios de pago (últimos 6 meses + mes actual)</h2>
+      <h2>Medios de pago · {periodTitle(period)}</h2>
       {report.payment_methods.methods.length === 0 ? <p className="alert-note">Sin gastos con medio de pago en el período.</p>
         : <MethodBars methods={report.payment_methods.methods} />}
-      <ExportMenu title="Medios de pago" filename={`medios-de-pago-${c.partial_month}`}
+      <ExportMenu key={`${period.from}-${period.to}`} title="Medios de pago" filename={`medios-de-pago-${period.from}_${period.to}`}
         columns={[{ key: 'name', label: 'Medio de pago' }, { key: 'amount', label: 'Monto ARS' }, { key: 'share', label: 'Share %' }]}
         rows={report.payment_methods.methods as unknown as Record<string, unknown>[]} />
     </section>

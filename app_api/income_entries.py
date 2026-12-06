@@ -100,3 +100,29 @@ def suggest_from_text(text: str, *, today: date) -> dict[str, str | None]:
             when = candidate.isoformat()
             break
     return {'amount': format(max(amounts).quantize(Decimal('.01')), '.2f') if amounts else None, 'date': when}
+
+
+def payslip_incomes(payslips: list[dict[str, Any]], entry_rows: list[dict[str, Any]], typed_months: set[str],
+                    *, today: date) -> list[dict[str, Any]]:
+    """Rows for payslips that have no income entry yet, so every uploaded payslip counts once.
+
+    The money is counted in the month it was paid (or the payslip month when the
+    pay date is unknown). A month with a hand-typed total already includes it.
+    """
+    covered = {parse_key(row['sk'])[1] for row in entry_rows}
+    rows = []
+    for slip in payslips:
+        entry_id = f"payslip-{slip.get('period')}"
+        if entry_id in covered or not slip.get('net'):
+            continue
+        try:
+            when = date.fromisoformat(str(slip.get('pay_date') or f"{slip['period']}-28")[:10])
+        except (ValueError, KeyError):
+            continue
+        when = min(when, today)
+        if when.isoformat()[:7] in typed_months:
+            continue
+        rows.append({'sk': f"{PREFIX}{when.isoformat()[:7]}#{entry_id}", 'date': when.isoformat(),
+                     'amount': format(Decimal(str(slip['net'])).quantize(Decimal('.01')), '.2f'), 'type': 'salary',
+                     'description': f"Sueldo {slip.get('period_label') or slip['period']}"[:80], 'source': 'payslip'})
+    return rows
