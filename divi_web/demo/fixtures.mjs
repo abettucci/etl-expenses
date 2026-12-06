@@ -72,10 +72,10 @@ const sources = {
   categories: CATEGORIES.map(([name], i) => ({ name, rows: 900 - i * 90 })),
 }
 
-const txColumns = ['fecha', 'comercio', 'categoria', 'producto', 'monto_total', 'divisa', 'extraido_de', 'metodo_pago']
+const txColumns = ['fecha', 'comercio', 'categoria', 'producto', 'tipo_movimiento', 'monto_total', 'divisa', 'extraido_de', 'metodo_pago']
 const txRows = Array.from({ length: 50 }, (_, i) => {
   const [comercio, categoria] = [['Coto', 'Supermercado'], ['Edenor', 'Hogar y servicios'], ['Rappi', 'Comida y salidas'], ['YPF', 'Transporte'], ['Farmacity', 'Salud'], ['Netflix', 'Suscripciones']][i % 6]
-  return { fecha: `2026-1${i < 20 ? 2 : 1}-${String(i < 20 ? 5 - Math.floor(i / 4) : 30 - (i - 20)).padStart(2, '0')}T${String(9 + i % 12).padStart(2, '0')}:20:00`, comercio, categoria, producto: i % 3 ? '' : 'Compra', monto_total: 4200 + (i * 7919) % 61000, divisa: 'ARS', extraido_de: i % 2 ? 'mp_data' : 'bank_payments', metodo_pago: i % 2 ? 'Mercado Pago' : 'Crédito' }
+  return { fecha: `2026-1${i < 20 ? 2 : 1}-${String(i < 20 ? 5 - Math.floor(i / 4) : 30 - (i - 20)).padStart(2, '0')}T${String(9 + i % 12).padStart(2, '0')}:20:00`, comercio, categoria, producto: i % 3 ? '' : 'Compra', tipo_movimiento: i % 7 === 3 ? 'ingreso' : 'gasto', monto_total: (i % 7 === 3 ? -1 : 1) * (4200 + (i * 7919) % 61000), divisa: 'ARS', extraido_de: i % 2 ? 'mp_data' : 'bank_payments', metodo_pago: i % 2 ? 'Mercado Pago' : 'Crédito' }
 })
 
 const catalog = {

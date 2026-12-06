@@ -31,8 +31,15 @@ const dateOf = (value: unknown) => typeof value === 'string' && value ? value.sl
 const dateTime = (value: unknown) => typeof value === 'string' && value ? value.replace('T', ' ').slice(0, 16) : '—'
 const cell = (value: unknown) => value === null || value === undefined || value === '' ? '—' : typeof value === 'number' ? value.toLocaleString('es-AR', { maximumFractionDigits: 2 }) : String(value)
 const bytes = (value: number | null) => value === null ? '—' : value > 1e9 ? `${(value / 1e9).toFixed(1)} GB` : value > 1e6 ? `${(value / 1e6).toFixed(1)} MB` : `${Math.round(value / 1e3)} KB`
-const COLUMN_LABEL: Record<string, string> = { fecha: 'Fecha', comercio: 'Comercio', categoria: 'Categoría', producto: 'Producto', monto_total: 'Monto', divisa: 'Divisa', extraido_de: 'Fuente', metodo_pago: 'Medio de pago', tarjeta: 'Tarjeta', nro_tarjeta: 'Nro. de tarjeta', cuotas: 'Cuotas', detalles: 'Detalle', ref: 'Referencia', detail: 'Detalle', amount: 'Monto', method: 'Medio', ingested_at: 'Cargado' }
+const COLUMN_LABEL: Record<string, string> = { fecha: 'Fecha', comercio: 'Comercio', categoria: 'Categoría', producto: 'Producto', tipo_movimiento: 'Tipo', monto_total: 'Monto', divisa: 'Divisa', extraido_de: 'Fuente', metodo_pago: 'Medio de pago', tarjeta: 'Tarjeta', nro_tarjeta: 'Nro. de tarjeta', cuotas: 'Cuotas', detalles: 'Detalle', ref: 'Referencia', detail: 'Detalle', amount: 'Monto', method: 'Medio', ingested_at: 'Cargado' }
 const SOURCE_LABEL: Record<string, string> = { bank_payments: 'Tarjetas y débitos', bank_transfers: 'Transferencias bancarias', mp_data: 'Mercado Pago', mp_transfer_data: 'Transferencias de MP', carrefour_data: 'Carrefour', supermarket_receipts: 'Tickets de súper', manual_expenses: 'Carga manual' }
+// The API marks spending as positive and everything else as negative; the type says what it is.
+function movementAmount(row: Record<string, unknown>) {
+  const value = row.monto_total as number | null
+  if (value === null || value === undefined) return '—'
+  if (!row.tipo_movimiento || row.tipo_movimiento === 'gasto') return cash(value)
+  return <span className={row.tipo_movimiento === 'ingreso' ? 'credit' : 'muted'}>{row.tipo_movimiento === 'ingreso' ? '+' : ''}{cash(Math.abs(value))}</span>
+}
 const FLAG_TEXT: Record<Flag['kind'], string> = { invalid_dates: 'fechas inválidas o fuera de rango', no_currency: 'sin divisa' }
 
 function ErrorBox({ message, onRetry }: { message: string; onRetry: () => void }) {
@@ -159,7 +166,7 @@ const EMPTY_FILTERS = { source: '', q: '', category: '', date_from: '', date_to:
 // already masked by the API, so the file carries no more than the screen does.
 const MOVEMENT_EXPORT_COLUMNS = [
   { key: 'fecha', label: 'Fecha' }, { key: 'comercio', label: 'Comercio' }, { key: 'categoria', label: 'Categoría' },
-  { key: 'producto', label: 'Producto' }, { key: 'monto_total', label: 'Monto' }, { key: 'divisa', label: 'Divisa' },
+  { key: 'producto', label: 'Producto' }, { key: 'tipo_movimiento', label: 'Tipo' }, { key: 'monto_total', label: 'Monto' }, { key: 'divisa', label: 'Divisa' },
   { key: 'extraido_de', label: 'Fuente' }, { key: 'metodo_pago', label: 'Medio de pago' }, { key: 'tarjeta', label: 'Tarjeta' },
   { key: 'nro_tarjeta', label: 'Nro. tarjeta' }, { key: 'cuotas', label: 'Cuotas' }, { key: 'detalles', label: 'Detalles' },
 ]
@@ -225,7 +232,7 @@ function TransactionsTab({ api, categories }: { api: Api; categories: string[] }
       <div className="data-table-wrap"><table className="data-table"><thead><tr>{grid.columns.map(c => <th key={c}>
         <button className="data-sort" onClick={() => sortBy(c)} disabled={c === 'nro_tarjeta'}>
           {COLUMN_LABEL[c] ?? c}{sort.by === c ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}</button></th>)}</tr></thead>
-        <tbody>{grid.rows.map((row, i) => <tr key={i}>{grid.columns.map(c => <td key={c}>{c === 'fecha' ? dateTime(row[c]) : c === 'monto_total' ? cash(row[c] as number) : c === 'extraido_de' ? SOURCE_LABEL[String(row[c])] ?? cell(row[c]) : cell(row[c])}</td>)}</tr>)}</tbody></table></div>
+        <tbody>{grid.rows.map((row, i) => <tr key={i}>{grid.columns.map(c => <td key={c}>{c === 'fecha' ? dateTime(row[c]) : c === 'monto_total' ? movementAmount(row) : c === 'extraido_de' ? SOURCE_LABEL[String(row[c])] ?? cell(row[c]) : cell(row[c])}</td>)}</tr>)}</tbody></table></div>
       {grid.rows.length === 0 && <p className="data-empty">Ningún movimiento coincide con estos filtros.</p>}
       <Pager grid={grid} onPage={next => void run(applied, next, sort)} />
     </section>}
