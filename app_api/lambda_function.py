@@ -668,7 +668,15 @@ def _from_dynamo(value: Any) -> Any:
 def _payslip_items(identity: dict[str, str]) -> list[dict[str, Any]]:
     result = table.query(KeyConditionExpression=Key("pk").eq(f"USER#{identity['user_id']}") & Key("sk").begins_with("PAYSLIP#"),
                          ConsistentRead=True)
-    return [_from_dynamo(item) for item in result.get("Items", [])]
+    return [_payslip_view(item) for item in result.get("Items", [])]
+
+
+def _payslip_view(item: dict[str, Any]) -> dict[str, Any]:
+    """Stored slip with its id and kind; older records have neither."""
+    slip = _from_dynamo(item)
+    slip["id"] = slip["sk"].split("#", 1)[1]
+    slip["kind"] = slip.get("kind") or payslip.payslip_kind(slip.get("haberes") or [])
+    return slip
 
 
 def _pdf_text(value: Any) -> str:
@@ -695,14 +703,28 @@ def _pdf_text(value: Any) -> str:
         raise ApiError(400, "No pude leer el texto del PDF") from exc
 
 
+def _keep_older_extra(identity: dict[str, str], slip: dict[str, Any]) -> None:
+    """A bonus saved under the month before this rule existed is moved aside, not overwritten."""
+    if slip["kind"] != "regular":
+        return
+    key = {"pk": f"USER#{identity['user_id']}", "sk": f"PAYSLIP#{slip['period']}"}
+    older = table.get_item(Key=key, ConsistentRead=True).get("Item")
+    if not older or payslip.payslip_kind(older.get("haberes") or []) != "extra":
+        return
+    moved = payslip.payslip_id(slip["period"], "extra", str(older.get("fingerprint") or "anterior"))
+    table.put_item(Item={**older, "sk": f"PAYSLIP#{moved}", "id": moved, "kind": "extra"})
+    table.delete_item(Key=key)
+
+
 def _store_payslip(identity: dict[str, str], text: str) -> dict[str, Any]:
     try:
         slip = payslip.parse_payslip(text)
     except payslip.PayslipError as exc:
         raise ApiError(400, str(exc)) from exc
+    _keep_older_extra(identity, slip)
     # Only the parsed amounts and masked identifiers are stored. The PDF bytes and text are not.
     table.put_item(Item=_to_dynamo({
-        "pk": f"USER#{identity['user_id']}", "sk": f"PAYSLIP#{slip['period']}", **slip,
+        "pk": f"USER#{identity['user_id']}", "sk": f"PAYSLIP#{slip['id']}", **slip,
         "uploaded_at": now(),
     }))
     put_audit(identity["user_id"], "finance.payslip.saved", slip["period"])
@@ -796,7 +818,7 @@ def income_add(identity: dict[str, str], payload: Any) -> dict[str, Any]:
     if payload.get('payslip_base64'):
         _owner_only(identity)
         slip = _store_payslip(identity, _pdf_text(payload['payslip_base64']))
-        entry_id, origin = f"payslip-{slip['period']}", 'payslip'
+        entry_id, origin = f"payslip-{slip['id']}", 'payslip'
     elif payload.get('source') == 'file':
         origin = 'file'
     try:
@@ -845,7 +867,7 @@ def payslips_list(identity: dict[str, str]) -> dict[str, Any]:
 
 def payslips_delete(identity: dict[str, str], period: str) -> dict[str, Any]:
     _owner_only(identity)
-    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", period or ""):
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])(-extra-[a-z0-9]{1,8})?", period or ""):
         raise ApiError(400, "Período inválido")
     table.delete_item(Key={"pk": f"USER#{identity['user_id']}", "sk": f"PAYSLIP#{period}"})
     # The income registered from this payslip goes with it.

@@ -112,7 +112,7 @@ def payslip_incomes(payslips: list[dict[str, Any]], entry_rows: list[dict[str, A
     covered = {parse_key(row['sk'])[1] for row in entry_rows}
     rows = []
     for slip in payslips:
-        entry_id = f"payslip-{slip.get('period')}"
+        entry_id = f"payslip-{slip.get('id') or slip.get('period')}"
         if entry_id in covered or not slip.get('net'):
             continue
         try:
