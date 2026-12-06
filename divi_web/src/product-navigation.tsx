@@ -1,29 +1,63 @@
-import { useRef, type MouseEvent } from 'react'
-import { House, ChartNoAxesCombined, Users, Plug, Sparkles } from 'lucide-react'
-import './product-navigation.css'
-type Destination = 'welcome' | 'etl' | 'home' | 'insights' | 'data' | 'balance' | 'profile' | 'groups' | 'connections' | 'settings' | 'splitter'
-export function ProductNavigation({ area, authenticated, onNavigate, onLogin, onLogout, onAssistant }: {
-  area: string; authenticated: boolean; onNavigate: (destination: Destination) => void; onLogin: () => void; onLogout: () => void; onAssistant: () => void
+import { useState, type MouseEvent, type ReactNode } from 'react'
+import { ArrowLeftRight, Banknote, ChartColumn, ChartPie, Database, House, LineChart, LogOut, Menu, MessageSquare, Plug, Settings, Split, Tags, TrendingUp, User, Users, type LucideIcon } from 'lucide-react'
+
+export type Destination = 'welcome' | 'etl' | 'home' | 'insights' | 'movements' | 'balance' | 'salary' | 'investments' | 'panorama' | 'data' | 'mappings' | 'groups' | 'splitter' | 'connections' | 'profile' | 'settings'
+type Item = { to: Destination; href: string; label: string; icon: LucideIcon }
+
+const HOME: Item = { to: 'home', href: '/inicio', label: 'Inicio', icon: House }
+const GROUPS: { title: string; items: Item[] }[] = [
+  { title: 'Mis finanzas', items: [
+    { to: 'movements', href: '/finanzas/movimientos', label: 'Movimientos', icon: ArrowLeftRight },
+    { to: 'insights', href: '/finanzas/analisis', label: 'Gastos', icon: ChartPie },
+    { to: 'balance', href: '/finanzas/balance', label: 'Balance', icon: ChartColumn },
+    { to: 'panorama', href: '/finanzas/proyeccion', label: 'Proyección', icon: LineChart },
+    { to: 'salary', href: '/finanzas/sueldo', label: 'Sueldo', icon: Banknote },
+    { to: 'investments', href: '/finanzas/inversiones', label: 'Inversiones', icon: TrendingUp },
+  ] },
+  { title: 'Compartido', items: [
+    { to: 'groups', href: '/grupos', label: 'Grupos', icon: Users },
+    { to: 'splitter', href: '/dividir', label: 'Dividir una cuenta', icon: Split },
+  ] },
+  { title: 'Configuración', items: [
+    { to: 'data', href: '/finanzas/datos', label: 'Datos', icon: Database },
+    { to: 'mappings', href: '/mapeos', label: 'Comercios', icon: Tags },
+    { to: 'connections', href: '/conexiones', label: 'Conexiones', icon: Plug },
+  ] },
+]
+const ACCOUNT: Item[] = [
+  { to: 'profile', href: '/perfil', label: 'Mi perfil', icon: User },
+  { to: 'settings', href: '/ajustes', label: 'Ajustes', icon: Settings },
+]
+
+export function ProductNavigation({ view, authenticated, onNavigate, onLogin, onLogout, onAssistant }: {
+  view: string; authenticated: boolean; onNavigate: (destination: Destination) => void; onLogin: () => void; onLogout: () => void; onAssistant: () => void
 }) {
-  const menu = useRef<HTMLDetailsElement>(null)
-  const mobileMenu = useRef<HTMLDetailsElement>(null)
+  const [open, setOpen] = useState(false)
   function follow(event: MouseEvent<HTMLAnchorElement>, destination: Destination) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-    event.preventDefault(); if (menu.current) menu.current.open = false; if (mobileMenu.current) mobileMenu.current.open = false; onNavigate(destination)
+    event.preventDefault(); setOpen(false); onNavigate(destination)
   }
-  const primary = [
-    { to: 'home', href: '/inicio', label: 'Inicio', icon: House, active: area === 'home' },
-    { to: 'insights', href: '/finanzas/analisis', label: 'Mis finanzas', icon: ChartNoAxesCombined, active: area === 'balance' || area === 'personal' },
-    { to: 'groups', href: '/grupos', label: 'Grupos', icon: Users, active: area === 'groups' || area === 'shared' },
-  ] as const
-  return <header className={`product-nav ${authenticated ? 'workspace-nav' : 'public-nav'}`}>
-    <a className="product-brand" href={authenticated ? '/inicio' : '/'} onClick={event => follow(event, authenticated ? 'home' : 'welcome')}>split<span>tu dinero, en contexto</span></a>
-    {authenticated ? <>
-      <span className="nav-eyebrow">TU ESPACIO</span>
-      <nav className="primary-nav" aria-label="Navegación principal">{primary.map(item => <a key={item.to} href={item.href} aria-current={item.active ? 'page' : undefined} onClick={event => follow(event, item.to)}><item.icon size={18} aria-hidden="true" />{item.label}</a>)}</nav>
-      <nav className="secondary-nav" aria-label="Herramientas"><a href="/conexiones" aria-current={area === 'connections' ? 'page' : undefined} onClick={event => follow(event, 'connections')}><Plug size={18} aria-hidden="true" />Conexiones</a><button onClick={onAssistant}><Sparkles size={18} aria-hidden="true" />Asistente</button><a href="/dividir" onClick={event => follow(event, 'splitter')}>División rápida ↗</a></nav>
-      <details className="account-menu" ref={menu}><summary>Tu cuenta <span aria-hidden="true">⌄</span></summary><div><a href="/perfil" onClick={event => follow(event, 'profile')}>Mi perfil</a><a href="/ajustes" onClick={event => follow(event, 'settings')}>Ajustes</a><a href="/" onClick={event => follow(event, 'welcome')}>Ver portada</a><button onClick={onLogout}>Cerrar sesión</button></div></details>
-      <details className="mobile-more" ref={mobileMenu}><summary>Más</summary><div><a href="/conexiones" onClick={event => follow(event, 'connections')}>Conexiones</a><button onClick={() => { if (mobileMenu.current) mobileMenu.current.open = false; onAssistant() }}>Asistente</button><a href="/perfil" onClick={event => follow(event, 'profile')}>Mi perfil</a><a href="/ajustes" onClick={event => follow(event, 'settings')}>Ajustes</a><a href="/dividir" onClick={event => follow(event, 'splitter')}>División rápida</a><a href="/" onClick={event => follow(event, 'welcome')}>Ver portada</a><button onClick={onLogout}>Cerrar sesión</button></div></details>
-    </> : <><nav aria-label="Producto"><a href="/como-funciona" onClick={event => follow(event, 'etl')}>Cómo funciona</a><a href="/dividir" onClick={event => follow(event, 'splitter')}>Dividir sin registro</a></nav><button className="product-session" onClick={onLogin}>Ingresar →</button></>}
+  const link = (item: Item, extra?: ReactNode) => <a key={item.to} href={item.href} aria-current={view === item.to ? 'page' : undefined} onClick={event => follow(event, item.to)}><item.icon size={17} aria-hidden="true" />{extra ?? item.label}</a>
+  const brand = <a className="brand" href={authenticated ? '/inicio' : '/'} onClick={event => follow(event, authenticated ? 'home' : 'welcome')}><span className="brand-mark" aria-hidden="true" />split</a>
+
+  if (!authenticated) return <header className="public-nav">{brand}
+    <a href="/dividir" onClick={event => follow(event, 'splitter')}>Dividir una cuenta</a>
+    <button className="primary" onClick={onLogin}>Ingresar</button>
   </header>
+
+  const assistant = <button className="side-button" onClick={() => { setOpen(false); onAssistant() }}><MessageSquare size={17} aria-hidden="true" />Asistente</button>
+  const logout = <button className="side-button" onClick={onLogout}><LogOut size={17} aria-hidden="true" />Cerrar sesión</button>
+  const all = <>{GROUPS.map(group => <div key={group.title}><p className="side-group">{group.title}</p>{group.items.map(item => link(item))}</div>)}</>
+  const tabs = [HOME, GROUPS[0].items[0], GROUPS[0].items[1], GROUPS[1].items[0]]
+
+  return <>
+    <nav className="side" aria-label="Navegación principal">{brand}{link(HOME)}{all}
+      <div className="side-foot">{assistant}{ACCOUNT.map(item => link(item))}{logout}</div>
+    </nav>
+    <header className="topbar">{brand}<button className="outline" onClick={onAssistant}><MessageSquare size={15} aria-hidden="true" />Asistente</button></header>
+    <nav className="tabbar" aria-label="Accesos principales">{tabs.map(item => link(item))}
+      <button aria-expanded={open} onClick={() => setOpen(value => !value)}><Menu size={17} aria-hidden="true" />Más</button>
+    </nav>
+    {open && <nav className="sheet" aria-label="Todas las secciones">{all}{ACCOUNT.map(item => link(item))}{logout}</nav>}
+  </>
 }

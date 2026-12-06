@@ -19,7 +19,7 @@ function randomValue() {
   const bytes = crypto.getRandomValues(new Uint8Array(48))
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
-const destinations = new Set(['home', 'balance', 'panorama', 'groups', 'connections', 'profile', 'settings', 'splitter', 'etl'])
+const destinations = new Set(['home', 'insights', 'data', 'movements', 'salary', 'investments', 'mappings', 'balance', 'panorama', 'groups', 'connections', 'profile', 'settings', 'splitter', 'etl'])
 const safeDestination = (value: unknown) => typeof value === 'string' && destinations.has(value) ? value : 'home'
 
 export function createAuthSession({ config, storage, legacyStorage, fetcher = fetch, clock = Date.now, onExpired = () => {} }: {
