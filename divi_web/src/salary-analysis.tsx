@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import './phase1.css'
 
 type Api = (path: string, method?: string, body?: unknown) => Promise<unknown>
 type Step = { from: string; to: string; months: number; gross_change_pct: number | null; net_change_pct: number | null
@@ -24,9 +23,9 @@ function StepBars({ steps }: { steps: Step[] }) {
       const inf = Math.abs(s.inflation_pct ?? 0) / max * barMax
       return <g key={`${s.from}-${s.to}`}>
         <text x={left - 10} y={y + 14} textAnchor="end" className="evo-label">{monthLabel(s.from)} → {monthLabel(s.to)}</text>
-        <rect x={left} y={y} width={g} height={16} rx={3} fill="#a1ffd0"><title>{`Bruto ${pct(s.gross_change_pct)}`}</title></rect>
+        <rect x={left} y={y} width={g} height={16} rx={3} fill="var(--accent)"><title>{`Bruto ${pct(s.gross_change_pct)}`}</title></rect>
         <text x={left + g + 6} y={y + 13} className="evo-value">{pct(s.gross_change_pct)}</text>
-        <rect x={left} y={y + 20} width={inf} height={12} rx={3} fill="#ffb494"><title>{`Inflación ${pct(s.inflation_pct, false)}`}</title></rect>
+        <rect x={left} y={y + 20} width={inf} height={12} rx={3} fill="var(--s3)"><title>{`Inflación ${pct(s.inflation_pct, false)}`}</title></rect>
         <text x={left + inf + 6} y={y + 30} className="evo-value">{pct(s.inflation_pct, false)} inflación</text>
       </g>
     })}

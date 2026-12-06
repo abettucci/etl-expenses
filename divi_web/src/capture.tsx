@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import './phase1.css'
 
 type Api = (path: string, method?: string, body?: unknown) => Promise<unknown>
 type Preview = { amount: string; merchant: string; expense_date: string; category: string; subcategory: string }

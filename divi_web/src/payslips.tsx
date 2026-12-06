@@ -1,7 +1,6 @@
 import { useEffect, useState, type ChangeEvent } from 'react'
 import { ExportMenu, type ExportColumn } from './export-menu'
-import { IncomeAnalysis } from './income'
-import './phase1.css'
+import { IncomeAnalysis } from './salary-analysis'
 
 type Api = (path: string, method?: string, body?: unknown) => Promise<unknown>
 type Concept = { concept: string; amount: number }

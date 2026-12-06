@@ -1,9 +1,9 @@
 {
-  "name": "Split — gastos y regalos",
+  "name": "Split",
   "short_name": "Split",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f4f0e7",
-  "theme_color": "#183c35",
-  "description": "Gastos compartidos, regalos y pools sin fricción."
+  "background_color": "#f5f6f7",
+  "theme_color": "#1d4ed8",
+  "description": "Finanzas personales y gastos compartidos."
 }

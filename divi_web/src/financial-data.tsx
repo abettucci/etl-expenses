@@ -1,11 +1,19 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import './financial-data.css'
 import { ExportMenu } from './export-menu'
 import { PayslipsTab } from './payslips'
 import { CaptureTab } from './capture'
+import { InvestmentsTab } from './investments'
+import { PageHead } from './ui'
 
 type Api = (path: string, method?: string, body?: unknown) => Promise<unknown>
-type Tab = 'sources' | 'files' | 'catalog' | 'transactions' | 'payslips' | 'capture'
+type Tab = 'sources' | 'files' | 'catalog' | 'capture'
+type Section = 'data' | 'movements' | 'salary' | 'investments'
+const SECTION_HEAD: Record<Section, [string, string]> = {
+  data: ['Datos', 'Qué fuentes se cargan, desde cuándo y cómo están guardadas.'],
+  movements: ['Movimientos', 'Todos tus gastos, con filtros y descarga.'],
+  salary: ['Sueldo', 'Recibos cargados, bruto, descuentos y neto.'],
+  investments: ['Inversiones', 'Posición y movimientos importados de Balanz.'],
+}
 type Flag = { kind: 'invalid_dates' | 'no_currency'; count: number }
 type SourceEntry = { source: string; label: string; rows: number; totals: { currency: string; amount: number; rows: number }[]; current?: { currency: string; rows: number; amount: number }[]; first_date: string | null; last_date: string | null; last_ingested_at: string | null; invalid_dates: number; flags: Flag[] }
 type SourcesReport = { sources: SourceEntry[]; total_rows: number; categories: { name: string; rows: number }[]; dataset: string; view: string }
@@ -23,6 +31,8 @@ const dateOf = (value: unknown) => typeof value === 'string' && value ? value.sl
 const dateTime = (value: unknown) => typeof value === 'string' && value ? value.replace('T', ' ').slice(0, 16) : '—'
 const cell = (value: unknown) => value === null || value === undefined || value === '' ? '—' : typeof value === 'number' ? value.toLocaleString('es-AR', { maximumFractionDigits: 2 }) : String(value)
 const bytes = (value: number | null) => value === null ? '—' : value > 1e9 ? `${(value / 1e9).toFixed(1)} GB` : value > 1e6 ? `${(value / 1e6).toFixed(1)} MB` : `${Math.round(value / 1e3)} KB`
+const COLUMN_LABEL: Record<string, string> = { fecha: 'Fecha', comercio: 'Comercio', categoria: 'Categoría', producto: 'Producto', monto_total: 'Monto', divisa: 'Divisa', extraido_de: 'Fuente', metodo_pago: 'Medio de pago', tarjeta: 'Tarjeta', nro_tarjeta: 'Nro. de tarjeta', cuotas: 'Cuotas', detalles: 'Detalle', ref: 'Referencia', detail: 'Detalle', amount: 'Monto', method: 'Medio', ingested_at: 'Cargado' }
+const SOURCE_LABEL: Record<string, string> = { bank_payments: 'Tarjetas y débitos', bank_transfers: 'Transferencias bancarias', mp_data: 'Mercado Pago', mp_transfer_data: 'Transferencias de MP', carrefour_data: 'Carrefour', supermarket_receipts: 'Tickets de súper', manual_expenses: 'Carga manual' }
 const FLAG_TEXT: Record<Flag['kind'], string> = { invalid_dates: 'fechas inválidas o fuera de rango', no_currency: 'sin divisa' }
 
 function ErrorBox({ message, onRetry }: { message: string; onRetry: () => void }) {
@@ -42,7 +52,7 @@ function Pager({ grid, onPage }: { grid: Grid; onPage: (offset: number) => void 
 
 function GridTable({ columns, rows, empty }: { columns: string[]; rows: Record<string, unknown>[]; empty: string }) {
   if (!rows.length) return <p className="data-empty">{empty}</p>
-  return <div className="data-table-wrap"><table className="data-table"><thead><tr>{columns.map(c => <th key={c} scope="col">{c}</th>)}</tr></thead>
+  return <div className="data-table-wrap"><table className="data-table"><thead><tr>{columns.map(c => <th key={c} scope="col">{COLUMN_LABEL[c] ?? c}</th>)}</tr></thead>
     <tbody>{rows.map((row, index) => <tr key={index}>{columns.map(c => <td key={c}>{cell(row[c])}</td>)}</tr>)}</tbody></table></div>
 }
 
@@ -213,15 +223,15 @@ function TransactionsTab({ api, categories }: { api: Api; categories: string[] }
       <Pager grid={grid} onPage={next => void run(applied, next, sort)} />
       <div className="data-table-wrap"><table className="data-table"><thead><tr>{grid.columns.map(c => <th key={c}>
         <button className="data-sort" onClick={() => sortBy(c)} disabled={c === 'nro_tarjeta'}>
-          {c}{sort.by === c ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}</button></th>)}</tr></thead>
-        <tbody>{grid.rows.map((row, i) => <tr key={i}>{grid.columns.map(c => <td key={c}>{c === 'fecha' ? dateTime(row[c]) : c === 'monto_total' ? cash(row[c] as number) : cell(row[c])}</td>)}</tr>)}</tbody></table></div>
+          {COLUMN_LABEL[c] ?? c}{sort.by === c ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}</button></th>)}</tr></thead>
+        <tbody>{grid.rows.map((row, i) => <tr key={i}>{grid.columns.map(c => <td key={c}>{c === 'fecha' ? dateTime(row[c]) : c === 'monto_total' ? cash(row[c] as number) : c === 'extraido_de' ? SOURCE_LABEL[String(row[c])] ?? cell(row[c]) : cell(row[c])}</td>)}</tr>)}</tbody></table></div>
       {grid.rows.length === 0 && <p className="data-empty">Ningún movimiento coincide con estos filtros.</p>}
       <Pager grid={grid} onPage={next => void run(applied, next, sort)} />
     </section>}
   </div>
 }
 
-export function FinancialData({ authenticated, api, onLogin, onConnections }: { authenticated: boolean; api: Api; onLogin: () => void; onConnections: () => void }) {
+export function FinancialData({ section, authenticated, api, onLogin, onConnections }: { section: Section; authenticated: boolean; api: Api; onLogin: () => void; onConnections: () => void }) {
   const [tab, setTab] = useState<Tab>('sources')
   const [categories, setCategories] = useState<string[]>([])
   const [gate, setGate] = useState<'ok' | 'unlinked' | 'error'>('ok')
@@ -237,22 +247,25 @@ export function FinancialData({ authenticated, api, onLogin, onConnections }: { 
       })
   }, [authenticated]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!authenticated) return <section className="workspace-card"><h1>Datos</h1><p>Ingresá para explorar tus datos de BigQuery.</p><button className="primary" onClick={onLogin}>Ingresar</button></section>
-  if (gate === 'unlinked') return <section className="workspace-card"><h1>Datos</h1><p>{gateMessage}</p><p>Vinculá tu historial financiero desde Conexiones.</p><button className="primary" onClick={onConnections}>Ir a Conexiones</button></section>
-  if (gate === 'error') return <section className="workspace-card"><h1>Datos</h1><p role="alert" className="balance-error">{gateMessage}</p></section>
+  const [title, description] = SECTION_HEAD[section]
+  if (!authenticated) return <section className="card gate"><h1>{title}</h1><p className="muted">Ingresá para ver tus datos.</p><button className="primary" onClick={onLogin}>Ingresar</button></section>
+  if (gate === 'unlinked') return <section className="card gate"><h1>{title}</h1><p>{gateMessage}</p><p className="muted">Vinculá tu historial financiero desde Conexiones.</p><button className="primary" onClick={onConnections}>Ir a Conexiones</button></section>
+  if (gate === 'error') return <section className="card gate"><h1>{title}</h1><p role="alert" className="balance-error">{gateMessage}</p></section>
 
-  const tabs: [Tab, string][] = [['sources', 'Fuentes'], ['files', 'Archivos'], ['catalog', 'Tablas y vistas'], ['transactions', 'Movimientos'], ['payslips', 'Recibos de sueldo'], ['capture', 'Cargar gastos']]
+  const tabs: [Tab, string][] = [['sources', 'Fuentes'], ['files', 'Archivos'], ['catalog', 'Tablas y vistas'], ['capture', 'Cargar gastos']]
   return <section className="data-page">
-    <header className="data-heading"><span className="data-eyebrow">MIS FINANZAS</span><h1>Datos</h1>
-      <p>Qué se ingiere, desde cuándo, cuánto trae cada fuente, y todos los movimientos para validar o explorar.</p></header>
-    <nav className="data-tabs" role="tablist" aria-label="Secciones de datos">
-      {tabs.map(([key, label]) => <button key={key} role="tab" aria-selected={tab === key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{label}</button>)}
-    </nav>
-    {tab === 'sources' && <SourcesTab api={api} />}
-    {tab === 'files' && <FilesTab api={api} />}
-    {tab === 'catalog' && <CatalogTab api={api} />}
-    {tab === 'transactions' && <TransactionsTab api={api} categories={categories} />}
-    {tab === 'payslips' && <PayslipsTab api={api} />}
-    {tab === 'capture' && <CaptureTab api={api} />}
+    <PageHead title={title} description={description} />
+    {section === 'movements' && <TransactionsTab api={api} categories={categories} />}
+    {section === 'salary' && <PayslipsTab api={api} />}
+    {section === 'investments' && <InvestmentsTab api={api} />}
+    {section === 'data' && <>
+      <nav className="data-tabs" role="tablist" aria-label="Secciones de datos">
+        {tabs.map(([key, label]) => <button key={key} role="tab" aria-selected={tab === key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{label}</button>)}
+      </nav>
+      {tab === 'sources' && <SourcesTab api={api} />}
+      {tab === 'files' && <FilesTab api={api} />}
+      {tab === 'catalog' && <CatalogTab api={api} />}
+      {tab === 'capture' && <CaptureTab api={api} />}
+    </>}
   </section>
 }
