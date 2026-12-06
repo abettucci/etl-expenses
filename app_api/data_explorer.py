@@ -45,7 +45,7 @@ QUALITY_FILTERS = {
     'no_category': "(categoria IS NULL OR TRIM(CAST(categoria AS STRING)) = '')",
 }
 TX_SORTABLE = None  # set below: every column the movements grid shows can be sorted
-TX_COLUMNS = ['fecha', 'comercio', 'categoria', 'producto', 'monto_total', 'divisa', 'extraido_de',
+TX_COLUMNS = ['fecha', 'comercio', 'categoria', 'producto', 'tipo_movimiento', 'monto_total', 'divisa', 'extraido_de',
               'metodo_pago', 'tarjeta', 'nro_tarjeta', 'cuotas', 'detalles', 'transaction_key']
 # Every movement column can be sorted, except the card number: ordering by it would reveal its order.
 TX_SORTABLE = set(TX_COLUMNS) - {'nro_tarjeta'}
@@ -78,13 +78,13 @@ def sources_query(project: str, dataset: str, view: str) -> str:
       COALESCE(NULLIF(TRIM(CAST(extraido_de AS STRING)), ''), '(sin fuente)') AS source,
       COALESCE(NULLIF(TRIM(CAST(divisa AS STRING)), ''), '(sin divisa)') AS currency,
       COUNT(*) AS rows_n,
-      SUM(SAFE_CAST(monto_total AS FLOAT64)) AS total,
+      SUM(GREATEST(SAFE_CAST(monto_total AS FLOAT64), 0)) AS total,
       MIN(IF({_VALID_DATE}, fecha, NULL)) AS first_date,
       MAX(IF({_VALID_DATE}, fecha, NULL)) AS last_date,
       COUNTIF(fecha IS NULL OR NOT {_VALID_DATE}) AS invalid_dates,
       MAX(extraido_en) AS last_ingested_at,
       COUNTIF({_CURRENT_MONTH}) AS current_rows,
-      SUM(IF({_CURRENT_MONTH}, SAFE_CAST(monto_total AS FLOAT64), NULL)) AS current_total
+      SUM(IF({_CURRENT_MONTH}, GREATEST(SAFE_CAST(monto_total AS FLOAT64), 0), NULL)) AS current_total
     FROM {_qualified(project, dataset, view)}
     GROUP BY source, currency
     ORDER BY source, currency
@@ -98,7 +98,7 @@ def sources_daily_query(project: str, dataset: str, view: str) -> str:
       DATE(fecha) AS day,
       COALESCE(NULLIF(TRIM(CAST(extraido_de AS STRING)), ''), '(sin fuente)') AS source,
       UPPER(TRIM(CAST(divisa AS STRING))) AS currency,
-      SUM(SAFE_CAST(monto_total AS FLOAT64)) AS amount
+      SUM(GREATEST(SAFE_CAST(monto_total AS FLOAT64), 0)) AS amount
     FROM {_qualified(project, dataset, view)}
     WHERE fecha IS NOT NULL AND {_VALID_DATE}
     GROUP BY day, source, currency

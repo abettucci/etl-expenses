@@ -292,6 +292,8 @@ TABLE_METADATA = {
         "semantic_hints": [
             "Usar cuando pregunten por 'mercado pago', 'MP', 'transferencias', 'QR'",
             "Incluye tanto pagos enviados como recibidos",
+            "SIGNO: en SETTLEMENT_NET_AMOUNT un valor negativo es plata que salió y uno positivo es plata que entró (un ingreso, NO un gasto)",
+            "Para preguntas de gasto usar la vista gastos_totales con monto_total > 0, nunca sumar los positivos de mp_data",
             "Cuando se pregunte por fechas, siempre convertir el campo TRANSACTION_DATE con la funcion TIMESTAMP()"
         ],
         "columns": {
@@ -3014,13 +3016,13 @@ WITH ultimos AS (
   UNION ALL
 
   SELECT
-    DATE(TIMESTAMP(TRANSACTION_DATE)) AS fecha,
-    COALESCE(PAYMENT_METHOD, TRANSACTION_TYPE) AS comercio,
-    CAST(SETTLEMENT_NET_AMOUNT AS FLOAT64) AS monto,
-    'ARS' AS divisa,
-    'mp_data' AS extraido_de
-  FROM {bq_fqn("mp_data")}
-  WHERE TRANSACTION_DATE IS NOT NULL AND CAST(TRANSACTION_DATE AS STRING) != ''
+    DATE(fecha) AS fecha,
+    COALESCE(NULLIF(TRIM(comercio), ''), tarjeta, metodo_pago) AS comercio,
+    monto_total AS monto,
+    divisa,
+    extraido_de
+  FROM {bq_fqn(GASTOS_TOTALES_VIEW)}
+  WHERE extraido_de = 'mp_data' AND fecha IS NOT NULL AND monto_total > 0
 
   UNION ALL
 
@@ -3054,15 +3056,15 @@ LIMIT 1
 def sql_quick_ultimo_mp() -> str:
     return f"""
 SELECT
-  TIMESTAMP(TRANSACTION_DATE) AS fecha_transaccion,
-  CAST(SETTLEMENT_NET_AMOUNT AS FLOAT64) AS monto,
-  TRANSACTION_TYPE,
-  PAYMENT_METHOD,
-  'mp_data' AS extraido_de,
-  CAST(SOURCE_ID AS STRING) AS transaction_key
-FROM {bq_fqn("mp_data")}
-WHERE TRANSACTION_DATE IS NOT NULL AND CAST(TRANSACTION_DATE AS STRING) != ''
-ORDER BY TIMESTAMP(TRANSACTION_DATE) DESC
+  fecha AS fecha_transaccion,
+  monto_total AS monto,
+  metodo_pago AS TRANSACTION_TYPE,
+  tarjeta AS PAYMENT_METHOD,
+  extraido_de,
+  transaction_key
+FROM {bq_fqn(GASTOS_TOTALES_VIEW)}
+WHERE extraido_de = 'mp_data' AND fecha IS NOT NULL AND monto_total > 0
+ORDER BY fecha DESC
 LIMIT 1
 """
 
