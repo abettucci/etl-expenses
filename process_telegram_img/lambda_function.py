@@ -117,9 +117,9 @@ def extract_receipt_with_openai(s3_key: str, OPENAI_API_KEY, s3_client, S3_BUCKE
             Analiza esta imagen de un ticket/recibo de supermercado y extrae la siguiente información en formato JSON:
 
             {
-                "merchant_name": "nombre del comercio/supermercado",
+                "merchant_name": nombre del comercio impreso, o null si no se lee,
                 "merchant_address": "dirección del comercio (si está visible)",
-                "transaction_date": "fecha de la compra en formato YYYY-MM-DD",
+                "transaction_date": fecha impresa en formato YYYY-MM-DD, o null si no se lee (nunca la supongas),
                 "transaction_time": "hora de la compra en formato HH:MM",
                 "total_amount": número con el total de la compra,
                 "currency": "moneda (ARS, USD, etc.)",

@@ -29,6 +29,7 @@ from result_presenter import single_value_answer, split_html_messages
 from agent_web import run_web_question, looks_read_only
 from question_period import calendar_context, dates_match_question
 from variation_commands import USAGE as VARIATION_COMMAND_USAGE, VariationCommandError, parse_variation_command
+import receipt_parts
 from voice_expenses import (
     ManualExpenseIntent,
     PendingVoiceExpense,
@@ -581,26 +582,8 @@ sfn_client = boto3.client("stepfunctions", region_name=REGION)
 # Tabla DynamoDB para control de idempotencia de mensajes de Telegram
 DDB_PROCESSED_MESSAGES_TABLE = os.environ.get("DDB_PROCESSED_MESSAGES_TABLE", "telegram_processed_messages")
 DDB_PENDING_TICKETS_TABLE = os.environ.get("DDB_PENDING_TICKETS_TABLE", "telegram_pending_tickets")
-MULTI_PHOTO_TIMEOUT_SECONDS = 600  # 10 minutos para elegir o enviar más fotos
-
-# Indicadores de que el ticket está completo (fin del ticket)
-TICKET_END_INDICATORS = [
-    "TOTAL",
-    "TOTAL:",
-    "TOT.",
-    "SUBTOTAL",
-    "IVA CONTENIDO",
-    "GRACIAS POR SU COMPRA",
-    "VUELTO",
-    "SU VUELTO",
-    "AHORRO",
-    "TOT.AHORRO",
-    "C.A.E",
-    "CAE:",
-    "CODIGO QR",
-    "www.",
-    "ATENCION TELEFONICA"
-]
+MULTI_PHOTO_IDLE_SECONDS = 600  # Una foto que llega pasado este tiempo ya es de otro ticket
+PENDING_TICKET_KEEP_SECONDS = 7 * 86400  # Un ticket sin confirmar no se pierde antes de esto
 
 def is_message_already_processed(message_id: int) -> bool:
     """Verifica si un mensaje de Telegram ya fue procesado (control de idempotencia)"""
@@ -679,7 +662,7 @@ def get_pending_ticket(chat_id: int) -> dict:
         
         # Verificar si expiró (timeout)
         created_at = float(item.get("created_at", 0))
-        if time.time() - created_at > MULTI_PHOTO_TIMEOUT_SECONDS:
+        if time.time() - created_at > PENDING_TICKET_KEEP_SECONDS:
             print(f"⏰ Ticket pendiente expirado para chat {chat_id}, eliminando...")
             delete_pending_ticket(chat_id)
             return None
@@ -689,7 +672,7 @@ def get_pending_ticket(chat_id: int) -> dict:
         print(f"⚠️ Error obteniendo ticket pendiente: {e}")
         return None
 
-def save_pending_ticket(chat_id: int, partial_data: dict, s3_keys: list, photo_count: int) -> None:
+def save_pending_ticket(chat_id: int, partial_data: dict, s3_keys: list, photo_count: int) -> bool:
     """Guarda un ticket pendiente (incompleto) para un chat_id"""
     try:
         pending_table = dynamo.Table(DDB_PENDING_TICKETS_TABLE)
@@ -700,12 +683,14 @@ def save_pending_ticket(chat_id: int, partial_data: dict, s3_keys: list, photo_c
                 "s3_keys": s3_keys,
                 "photo_count": photo_count,
                 "created_at": Decimal(str(time.time())),
-                "ttl": int(time.time()) + 900  # TTL de 15 minutos; el timeout efectivo es 10 min
+                "ttl": int(time.time()) + PENDING_TICKET_KEEP_SECONDS
             }
         )
         print(f"💾 Ticket pendiente guardado para chat {chat_id} ({photo_count} fotos)")
+        return True
     except Exception as e:
         print(f"⚠️ Error guardando ticket pendiente: {e}")
+        return False
 
 def delete_pending_ticket(chat_id: int) -> None:
     """Elimina un ticket pendiente"""
@@ -718,8 +703,8 @@ def delete_pending_ticket(chat_id: int) -> None:
 
 def _ticket_resolution_keyboard() -> dict:
     return {"inline_keyboard": [[
-        {"text": "📸 Voy a enviar más", "callback_data": "tk:more"},
-        {"text": "✅ Es la única", "callback_data": "tk:single"},
+        {"text": "📸 Sí, mando más", "callback_data": "tk:more"},
+        {"text": "✅ No, guardar ticket", "callback_data": "tk:single"},
     ]]}
 
 
@@ -746,7 +731,7 @@ def handle_ticket_resolution_callback(event: dict, data: dict) -> dict:
             telegram_answer_callback(parsed.callback_id, "El ticket pendiente venció")
             send_telegram_message(
                 parsed.chat_id,
-                "El ticket pendiente venció. Enviá nuevamente las fotos, una detrás de la otra.",
+                "No hay un ticket pendiente. Si no lo viste guardado, enviá las fotos de nuevo.",
                 TELEGRAM_BOT_TOKEN,
                 parse_mode=False,
             )
@@ -754,7 +739,7 @@ def handle_ticket_resolution_callback(event: dict, data: dict) -> dict:
         telegram_answer_callback(parsed.callback_id, "Perfecto, te espero")
         send_telegram_message(
             parsed.chat_id,
-            "Perfecto. Enviá la siguiente foto cuando quieras; tenés hasta 10 minutos.",
+            "Perfecto. Enviá la siguiente foto del mismo ticket.",
             TELEGRAM_BOT_TOKEN,
             parse_mode=False,
         )
@@ -764,7 +749,7 @@ def handle_ticket_resolution_callback(event: dict, data: dict) -> dict:
         telegram_answer_callback(parsed.callback_id, "El ticket pendiente venció")
         send_telegram_message(
             parsed.chat_id,
-            "El ticket pendiente venció. Enviá nuevamente las fotos, una detrás de la otra.",
+            "No hay un ticket pendiente. Si no lo viste guardado, enviá las fotos de nuevo.",
             TELEGRAM_BOT_TOKEN,
             parse_mode=False,
         )
@@ -797,181 +782,6 @@ def handle_ticket_resolution_callback(event: dict, data: dict) -> dict:
         parse_mode=False,
     )
     return {"statusCode": 200}
-
-def check_ticket_is_complete(s3_key: str) -> tuple:
-    """
-    Analiza una imagen para verificar si contiene indicadores de fin de ticket.
-    Retorna (is_complete: bool, extracted_data: dict)
-    """
-    try:
-        print(f"🔍 Verificando si el ticket está completo...")
-        
-        image_base64 = get_image_base64_from_s3(s3_key)
-        
-        # Prompt para verificar si es el final del ticket
-        check_prompt = """
-            Analiza esta imagen de un ticket/recibo de supermercado.
-
-            IMPORTANTE: Extrae ABSOLUTAMENTE TODOS los productos visibles, incluyendo:
-            - El PRIMER producto que aparece en la parte superior de la imagen
-            - El ÚLTIMO producto que aparece en la parte inferior de la imagen
-            - NO omitas productos aunque estén parcialmente cortados
-
-            Responde en formato JSON:
-
-            {
-                "is_complete": true/false,
-                "has_total_with_amount": true/false,
-                "has_cae": true/false,
-                "has_qr_code": true/false,
-                "detected_indicators": ["lista de indicadores encontrados"],
-                "partial_data": {
-                    "merchant_name": "nombre del comercio si es visible",
-                    "transaction_date": "fecha en formato YYYY-MM-DD si es visible",
-                    "transaction_time": "hora en formato HH:MM si es visible",
-                    "total_amount": número del total FINAL si está visible (null si no hay TOTAL FINAL),
-                    "currency": "ARS",
-                    "line_items": [
-                        {
-                            "item_name": "nombre COMPLETO del producto",
-                            "item_quantity": número,
-                            "item_unit_price": precio unitario,
-                            "item_total_price": precio total
-                        }
-                    ]
-                }
-            }
-
-            CRITERIOS ESTRICTOS PARA is_complete=true (DEBEN cumplirse AL MENOS 2 de estos):
-            1. Contiene la palabra "TOTAL" seguida de un monto final (ej: "TOTAL 53453,46")
-            2. Contiene "C.A.E" o "CAE:" con número de autorización
-            3. Contiene código QR fiscal visible
-            4. Contiene "IVA CONTENIDO" con un monto
-            5. Contiene "www." o número de atención telefónica al final
-
-            is_complete=false SI:
-            - Solo ves productos/items sin sección de totales
-            - La imagen parece cortada y continúa más abajo
-            - No hay información fiscal (CAE, IVA, QR)
-            - Solo ves el encabezado del ticket con logo y primeros productos
-
-            EXTRACCIÓN DE ITEMS:
-            - Incluye TODOS los productos de arriba a abajo
-            - El primer item visible es tan importante como el último
-            - Si un producto está cortado pero se puede leer parcialmente, inclúyelo
-
-            Responde SOLO con el JSON.
-        """
-
-        response = openai_client.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": check_prompt},
-                        {
-                            "type": "image_url",
-                            "image_url": {
-                                "url": f"data:image/jpeg;base64,{image_base64}",
-                                "detail": "high"
-                            }
-                        }
-                    ]
-                }
-            ],
-            max_tokens=2000,
-            temperature=0.0
-        )
-        
-        result_text = response.choices[0].message.content.strip()
-        
-        # Limpiar markdown
-        if result_text.startswith("```"):
-            result_text = result_text.replace("```json", "").replace("```", "").strip()
-        
-        result = json.loads(result_text)
-        
-        is_complete = result.get("is_complete", False)
-        partial_data = result.get("partial_data", {})
-        detected_indicators = result.get("detected_indicators", [])
-        
-        print(f"📋 Ticket completo: {is_complete}")
-        print(f"📋 Indicadores detectados: {detected_indicators}")
-        print(f"📋 Items extraídos: {len(partial_data.get('line_items', []))}")
-        
-        return is_complete, partial_data
-        
-    except Exception as e:
-        print(f"❌ Error verificando completitud del ticket: {e}")
-        # En caso de error, asumir que está completo para no bloquear
-        return True, {}
-
-def merge_ticket_data(data_parts: list) -> dict:
-    """
-    Fusiona datos de múltiples partes de un ticket en uno solo.
-    Calcula el total sumando todos los items si no hay total explícito.
-    """
-    if not data_parts:
-        return {}
-    
-    if len(data_parts) == 1:
-        return data_parts[0]
-    
-    # Tomar datos generales de la primera parte (nombre comercio, fecha, etc.)
-    merged = {
-        "merchant_name": None,
-        "transaction_date": None,
-        "transaction_time": None,
-        "total_amount": None,
-        "currency": "ARS",
-        "payment_method": None,
-        "line_items": [],
-        "extraction_method": "openai_vision_multi"
-    }
-    
-    # Buscar merchant_name y fecha en las primeras partes
-    for part in data_parts:
-        if not merged["merchant_name"] and part.get("merchant_name"):
-            merged["merchant_name"] = part["merchant_name"]
-        if not merged["transaction_date"] and part.get("transaction_date"):
-            merged["transaction_date"] = part["transaction_date"]
-        if not merged["transaction_time"] and part.get("transaction_time"):
-            merged["transaction_time"] = part["transaction_time"]
-        if not merged["payment_method"] and part.get("payment_method"):
-            merged["payment_method"] = part["payment_method"]
-    
-    # Concatenar todos los line_items (evitar duplicados por nombre similar)
-    seen_items = set()
-    for part in data_parts:
-        items = part.get("line_items", [])
-        for item in items:
-            item_key = (item.get("item_name", ""), item.get("item_total_price", 0))
-            if item_key not in seen_items:
-                merged["line_items"].append(item)
-                seen_items.add(item_key)
-    
-    # El total debería estar en la última parte (donde está el "TOTAL" del ticket)
-    for part in reversed(data_parts):
-        if part.get("total_amount"):
-            merged["total_amount"] = part["total_amount"]
-            break
-    
-    # Si no encontramos total explícito, calcular desde los items
-    if not merged["total_amount"] and merged["line_items"]:
-        calculated_total = 0
-        for item in merged["line_items"]:
-            price = item.get("item_total_price") or item.get("item_unit_price") or 0
-            if isinstance(price, (int, float)):
-                calculated_total += price
-        if calculated_total > 0:
-            merged["total_amount"] = calculated_total
-            print(f"💰 Total calculado desde items: {calculated_total}")
-    
-    print(f"🔗 Ticket fusionado: {len(merged['line_items'])} items de {len(data_parts)} fotos")
-    print(f"🔗 Total final: {merged['total_amount']}")
-    
-    return merged
 
 # =============================================================================
 # PROCESAMIENTO DE IMÁGENES DE TICKETS
@@ -2145,9 +1955,9 @@ def extract_receipt_with_openai(s3_key: str) -> dict:
             Extrae en formato JSON:
 
             {
-                "merchant_name": "nombre del comercio/supermercado",
-                "transaction_date": "fecha de la compra en formato YYYY-MM-DD",
-                "transaction_time": "hora de la compra en formato HH:MM",
+                "merchant_name": nombre del comercio impreso, o null,
+                "transaction_date": fecha impresa en formato YYYY-MM-DD, o null,
+                "transaction_time": hora impresa en formato HH:MM, o null,
                 "total_amount": número con el total de la compra (solo si ves "TOTAL" con monto),
                 "currency": "ARS",
                 "payment_method": "método de pago si está visible",
@@ -2162,6 +1972,8 @@ def extract_receipt_with_openai(s3_key: str) -> dict:
             }
 
             REGLAS DE EXTRACCIÓN:
+            - La imagen puede ser solo una parte de un ticket largo, sin encabezado
+            - Si el comercio, la fecha o la hora NO se leen en ESTA imagen, devolvé null. Nunca los supongas ni uses un ejemplo
             - Incluir TODOS los items de arriba a abajo sin excepción
             - El primer item de la imagen es tan importante como el último
             - Si ves "0,164 x 17999,00" seguido de un nombre = ese es un item por peso
@@ -2464,7 +2276,7 @@ def format_receipt_response(extracted_data: dict, rows_inserted: int) -> str:
     Formatea la respuesta para enviar al usuario por Telegram.
     Usa formato Markdown compatible con Telegram.
     """
-    merchant = extracted_data.get("merchant_name", "Comercio desconocido")
+    merchant = extracted_data.get("merchant_name") or "Comercio desconocido"
     date = extracted_data.get("transaction_date", "Fecha desconocida")
     total = extracted_data.get("total_amount")
     items = extracted_data.get("line_items", [])
@@ -2593,92 +2405,56 @@ def format_step_function_response(sfn_result: dict) -> str:
     
     return format_receipt_response(extracted_data, rows_inserted)
 
+def _argentina_today():
+    return datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).date()
+
+
+def _ask_for_more_photos(ticket: dict, photo_count: int) -> str:
+    # The leading "📄" is what attaches the yes/no buttons to the message.
+    items = len(ticket.get("line_items") or [])
+    return (f"📄 Foto {photo_count} recibida ({items} productos en este ticket).\n\n"
+            "¿Vas a mandar más fotos de este mismo ticket?\n"
+            "_Se guarda cuando toques «No, guardar ticket»._")
+
+
 def process_telegram_photo(message: dict, bq_client, chat_id: int) -> tuple:
     """
-    Procesa una foto enviada por Telegram con soporte para tickets multi-foto.
-    
-    Flujo:
-    1. Descarga la foto de Telegram y sube a S3
-    2. Verifica si hay un ticket pendiente para este chat
-    3. Analiza si el ticket está completo (busca TOTAL, CAE, etc.)
-    4. Si está incompleto, guarda en DynamoDB y espera más fotos
-    5. Si está completo, procesa todo y carga a BigQuery
-    
-    Retorna: (response_text, should_send_message)
-    - should_send_message: False si estamos esperando más fotos
+    Suma una foto al ticket en curso y siempre pregunta si vienen más.
+    Nada se carga en BigQuery hasta que la persona confirma (o hasta que llega,
+    más de 10 minutos después, una foto que ya es de otro ticket).
     """
     try:
-        # Obtener el file_id de la foto (la de mayor resolución)
         photos = message.get("photo", [])
         if not photos:
             return "❌ No se encontró ninguna foto en el mensaje.", True
-        
         # Telegram envía varias resoluciones, tomar la más grande
-        photo = max(photos, key=lambda x: x.get("file_size", 0))
-        file_id = photo.get("file_id")
-        
+        file_id = max(photos, key=lambda x: x.get("file_size", 0)).get("file_id")
         if not file_id:
             return "❌ No se pudo obtener el ID de la foto.", True
-        
+
         print("📷 Procesando foto recibida")
-        
-        # 1. Descargar foto de Telegram y subir a S3
-        image_bytes = download_telegram_photo(file_id)
-        s3_key = upload_image_to_s3(image_bytes)
-        
-        # 2. Verificar si hay un ticket pendiente para este chat
-        pending_ticket = get_pending_ticket(chat_id)
-        
-        # 3. Analizar si esta foto completa el ticket
-        is_complete, partial_data = check_ticket_is_complete(s3_key)
-        partial_data["s3_key"] = s3_key
-        
-        if pending_ticket:
-            # Ya hay un ticket en progreso, agregar esta foto
-            existing_data = json.loads(pending_ticket.get("partial_data", "{}"))
-            existing_s3_keys = pending_ticket.get("s3_keys", [])
-            photo_count = int(pending_ticket.get("photo_count", 1))
-            
-            # Agregar nueva foto
-            existing_s3_keys.append(s3_key)
-            photo_count += 1
-            
-            # Agregar los items de esta foto a los existentes
-            existing_items = existing_data.get("line_items", [])
-            new_items = partial_data.get("line_items", [])
-            existing_data["line_items"] = existing_items + new_items
-            
-            # Si encontramos el total en esta foto, usarlo
-            if partial_data.get("total_amount"):
-                existing_data["total_amount"] = partial_data["total_amount"]
-            
-            print(f"📎 Agregando foto {photo_count} al ticket en progreso")
-            
-            if is_complete:
-                print(f"✅ Ticket completo después de {photo_count} fotos")
-                existing_data["extraction_method"] = "openai_vision_multi"
-                existing_data["s3_keys"] = existing_s3_keys
-                save_pending_ticket(chat_id, existing_data, existing_s3_keys, photo_count)
-                response_text, should_send = process_complete_ticket(existing_data, bq_client, photo_count)
-                if not response_text.startswith("❌"):
-                    delete_pending_ticket(chat_id)
-                return response_text, should_send
-            else:
-                # Aún incompleto, guardar y esperar más fotos
-                save_pending_ticket(chat_id, existing_data, existing_s3_keys, photo_count)
-                return f"📄 Foto {photo_count} recibida.\n\n⏳ Esperando más fotos del ticket...\n_Envía la siguiente parte del ticket._", True
-        else:
-            # No hay ticket pendiente, es una foto nueva
-            if is_complete:
-                # Ticket completo en una sola foto - flujo normal
-                print("✅ Ticket completo en una sola foto")
-                return process_single_photo_ticket(s3_key, bq_client)
-            else:
-                # Ticket incompleto, guardar y esperar más fotos
-                print("📄 Ticket incompleto, esperando más fotos...")
-                save_pending_ticket(chat_id, partial_data, [s3_key], 1)
-                return "📄 Primera parte del ticket recibida.\n\n⏳ Parece que el ticket continúa...\n_Envía la siguiente foto para completarlo._", True
-        
+        s3_key = upload_image_to_s3(download_telegram_photo(file_id))
+        photo = receipt_parts.clean(extract_receipt_data(s3_key, use_fallback=True), today=_argentina_today())
+        photo["s3_key"] = s3_key
+
+        pending = get_pending_ticket(chat_id)
+        if pending and time.time() - float(pending.get("created_at", 0)) > MULTI_PHOTO_IDLE_SECONDS:
+            previous_text, _ = process_complete_ticket(
+                json.loads(pending.get("partial_data", "{}")), bq_client, int(pending.get("photo_count", 1)))
+            if previous_text.startswith("❌"):
+                return "❌ Quedó un ticket anterior sin guardar y falló al cargarlo. Volvé a enviar esta foto en unos minutos.", True
+            delete_pending_ticket(chat_id)
+            send_telegram_message(chat_id, "Guardé el ticket que había quedado pendiente:\n\n" + previous_text, TELEGRAM_BOT_TOKEN)
+            pending = None
+
+        ticket = json.loads(pending.get("partial_data", "{}")) if pending else None
+        s3_keys = list(pending.get("s3_keys", [])) if pending else []
+        photo_count = int(pending.get("photo_count", 0)) + 1 if pending else 1
+        ticket = receipt_parts.add_photo(ticket, photo)
+        if not save_pending_ticket(chat_id, ticket, s3_keys + [s3_key], photo_count):
+            return "❌ No pude guardar esta foto. Volvé a enviarla.", True
+        return _ask_for_more_photos(ticket, photo_count), True
+
     except Exception as e:
         print(f"❌ Error procesando foto: {type(e).__name__}")
         return (
@@ -2716,6 +2492,8 @@ def process_complete_ticket(merged_data: dict, bq_client, photo_count: int) -> t
     """Procesa un ticket completo (puede ser de múltiples fotos)"""
     try:
         print(f"🎯 Procesando ticket completo de {photo_count} fotos")
+        merged_data, date_assumed = receipt_parts.finish(merged_data, today=_argentina_today())
+        merged_data["extraction_method"] = "openai_vision_single" if photo_count == 1 else "openai_vision_multi"
         print(f"📊 Total de items: {len(merged_data.get('line_items', []))}")
         
         # Convertir a DataFrame y cargar a BigQuery
@@ -2728,6 +2506,8 @@ def process_complete_ticket(merged_data: dict, bq_client, photo_count: int) -> t
         # Agregar nota sobre múltiples fotos si aplica
         if photo_count > 1:
             response = f"🔗 _Ticket reconstruido de {photo_count} fotos_\n\n" + response
+        if date_assumed:
+            response += "\n\n⚠️ No pude leer la fecha en ninguna foto: la guardé con la fecha de hoy."
         
         return response, True
         
@@ -5406,7 +5186,7 @@ def _process_telegram_receipt_queue_job(payload: dict, bq_client) -> str:
         if not pending:
             send_telegram_message(
                 job.chat_id,
-                "El ticket pendiente venció. Enviá nuevamente las fotos, una detrás de la otra.",
+                "No hay un ticket pendiente. Si no lo viste guardado, enviá las fotos de nuevo.",
                 TELEGRAM_BOT_TOKEN,
                 parse_mode=False,
             )
@@ -5415,9 +5195,6 @@ def _process_telegram_receipt_queue_job(payload: dict, bq_client) -> str:
         partial_data = json.loads(pending.get("partial_data", "{}"))
         photo_count = int(pending.get("photo_count", 1))
         partial_data["s3_keys"] = pending.get("s3_keys", [])
-        partial_data["extraction_method"] = (
-            "openai_vision_single" if photo_count == 1 else "openai_vision_multi"
-        )
         response_text, _ = process_complete_ticket(partial_data, bq_client, photo_count)
         if not response_text.startswith("❌"):
             delete_pending_ticket(job.chat_id)
