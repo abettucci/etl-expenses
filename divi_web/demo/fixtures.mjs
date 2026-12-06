@@ -68,7 +68,7 @@ const sources = {
   total_rows: 4821, dataset: 'PRD', view: 'gastos_totales',
   sources: [['bank_payments', 'Tarjetas y débitos', 1980, 38200000], ['mp_data', 'Mercado Pago', 1412, 14900000], ['bank_transfers', 'Transferencias bancarias', 622, 22100000], ['carrefour_data', 'Carrefour', 807, 3400000]]
     .map(([source, label, rows, amount], i) => ({ source, label, rows, totals: [{ currency: 'ARS', amount, rows }, ...(i === 0 ? [{ currency: 'USD', amount: 842.5, rows: 31 }] : [])],
-      current: [{ currency: 'ARS', rows: 24 - i * 4, amount: 98000 - i * 17000 }], first_date: '2024-03-02', last_date: '2026-12-04', last_ingested_at: '2026-12-04T21:14:00', invalid_dates: i === 1 ? 7 : 0, flags: i === 1 ? [{ kind: 'invalid_dates', count: 7 }] : [] })),
+      current: [{ currency: 'ARS', rows: 24 - i * 4, amount: 98000 - i * 17000 }], ars_equivalent: i === 0 ? amount + 1230000 : amount, first_date: '2024-03-02', last_date: '2026-12-04', last_ingested_at: '2026-12-04T21:14:00', invalid_dates: i === 1 ? 7 : 0, flags: i === 1 ? [{ kind: 'invalid_dates', count: 7 }] : [] })),
   categories: CATEGORIES.map(([name], i) => ({ name, rows: 900 - i * 90 })),
 }
 
@@ -127,6 +127,11 @@ const incomes = { currency: 'ARS', monthly_totals: [], entries: [
 
 export function handle(path, method) {
   const route = `${method} ${path}`
+  if (path === '/v1/finance/income/analysis') {
+    const steps = [{ from: '2026-09', to: '2026-10', months: 1, gross_change_pct: 2.5, net_change_pct: 2.5, inflation_pct: 2.7, real_change_pct: -0.2, beat_inflation: false, raise: true }, { from: '2026-10', to: '2026-11', months: 1, gross_change_pct: 3.7, net_change_pct: 3.7, inflation_pct: 2.4, real_change_pct: 1.3, beat_inflation: true, raise: true }]
+    const summary = { first_period: '2026-09', last_period: '2026-11', gross_growth_pct: 6.4, inflation_pct: 5.2, real_growth_pct: 1.1, raises_count: 2, largest_raise: steps[1], raise_months: ['2026-10', '2026-11'], months_beating_inflation: 1, months_compared: 2 }
+    return { count: 3, steps, raises: steps, largest_raise: steps[1], all_time: summary, year: { ...summary, year: 2026 } }
+  }
   if (route === 'POST /v1/finance/income-entries/preview') return { kind: 'payslip', draft: { date: '2026-11-28', amount: '2085000.00', type: 'salary', description: 'Sueldo Noviembre 2026' } }
   if (route === 'POST /v1/finance/income-entries') { incomes.entries.unshift({ id: `n${incomes.entries.length}`, month: '2026-12', date: '2026-12-05', amount: 100000, type: 'payment', description: 'Ingreso de prueba', source: 'manual' }); return incomes }
   if (path.startsWith('/v1/finance/income-entries')) return incomes

@@ -2,11 +2,16 @@ import { useEffect, useMemo, useState } from 'react'
 import { isBalanceReport, monthlySummary, previousMonth, variation, type BalanceReport, type Metric } from './finance-summary'
 import { incomeTypeLabel, isIncomeList, type IncomeList } from './income'
 import { IncomeModal } from './income-modal'
+import { ExportMenu, type ExportColumn } from './export-menu'
 import { monthName, PageHead, shortDate } from './ui'
 
 const money = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 2 })
 const cash = (value: number | null) => value === null ? 'Sin datos' : money.format(value)
 const percent = (value: number | null) => value === null ? 'Sin base de ingresos' : `${value.toLocaleString('es-AR', { maximumFractionDigits: 1 })}%`
+const BALANCE_EXPORT_COLUMNS: ExportColumn[] = [
+  { key: 'month', label: 'Mes' }, { key: 'income', label: 'Ingresos' }, { key: 'expenses', label: 'Gastos' },
+  { key: 'savings', label: 'Ahorro' }, { key: 'savings_rate', label: 'Ahorro %' }, { key: 'partial', label: 'Mes en curso' },
+]
 const labels: Record<Metric, string> = { income: 'Ingresos', expenses: 'Gastos', savings: 'Ahorro neto' }
 type Api = (path: string, method?: string, body?: unknown) => Promise<unknown>
 
@@ -79,7 +84,7 @@ export function FinancialBalance({ authenticated, api, onLogin, onConnections }:
               {entries.map(entry => <li key={entry.id}><span className="row-main"><b>{entry.description || incomeTypeLabel(entry.type)}</b><small>{shortDate(entry.date)} · {incomeTypeLabel(entry.type)}</small></span><strong>{cash(entry.amount)}</strong><button className="text-link" disabled={saving} onClick={() => void remove(entry.id, 'este ingreso')}>Quitar</button></li>)}
             </ul>}
           </section></div>
-        <section className="balance-panel balance-table"><h2>Historial y variaciones mensuales</h2><table><caption>Las variaciones se calculan solo entre meses cerrados consecutivos con datos. Ahorro negativo significa déficit.</caption><thead><tr><th>Mes</th><th>Ingresos / variación</th><th>Gastos / variación</th><th>Ahorro / variación</th><th>% ahorro</th></tr></thead><tbody>{chart.map((item) => { const index = report.months.indexOf(item); const prior = report.months[index - 1]; return <tr key={item.month}><th>{monthName(item.month)}{item.partial ? ' *' : ''}</th>{(['income', 'expenses', 'savings'] as Metric[]).map(metric => <td key={metric}>{cash(item[metric])}{!item.partial && <Difference value={item[metric]} base={prior?.[metric] ?? null} />}</td>)}<td>{item.savings_rate === null ? '—' : percent(item.savings_rate)}</td></tr> })}</tbody></table></section>
+        <section className="balance-panel balance-table"><div className="balance-section-title"><h2>Historial y variaciones mensuales</h2><ExportMenu title="Balance mensual" filename="balance-mensual" columns={BALANCE_EXPORT_COLUMNS} rows={report.months as unknown as Record<string, unknown>[]} /></div><table><caption>Las variaciones se calculan solo entre meses cerrados consecutivos con datos. Ahorro negativo significa déficit.</caption><thead><tr><th>Mes</th><th>Ingresos / variación</th><th>Gastos / variación</th><th>Ahorro / variación</th><th>% ahorro</th></tr></thead><tbody>{chart.map((item) => { const index = report.months.indexOf(item); const prior = report.months[index - 1]; return <tr key={item.month}><th>{monthName(item.month)}{item.partial ? ' *' : ''}</th>{(['income', 'expenses', 'savings'] as Metric[]).map(metric => <td key={metric}>{cash(item[metric])}{!item.partial && <Difference value={item[metric]} base={prior?.[metric] ?? null} />}</td>)}<td>{item.savings_rate === null ? '—' : percent(item.savings_rate)}</td></tr> })}</tbody></table></section>
         <p className="balance-note">Gastos: solo movimientos importados expresados en ARS o convertidos a ARS por el modelo existente. No se suman gastos de grupos por separado para evitar duplicarlos. Los meses sin registros no se suponen de gasto cero; ingresos faltantes no se suponen cero. El ahorro es un saldo de flujo registrado, no el saldo bancario ni un rendimiento de inversión.</p>
       </>}
     </>}
