@@ -308,3 +308,10 @@ label.mapping-search{flex-direction:row;align-items:center}
 .month-chart>div>span:not(.sr-only){white-space:nowrap}
 @media(max-width:520px){.stats,.balance-metrics,.balance-averages,.insight-kpis,.metrics{grid-template-columns:1fr 1fr}.stats>article,.balance-metrics>article,.insight-kpis>article{padding:12px}:is(.stats,.balance-metrics,.balance-averages,.insight-kpis) strong{font-size:18px}.balance-averages{grid-template-columns:1fr}}
 .income-chart{width:100%;max-width:760px;height:auto;align-self:center}
+.period-bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:12px;background:var(--surface);border:1px solid var(--line);border-radius:12px}
+.period-step{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.period-step select{width:auto;min-width:170px}
+.period-step .outline{width:36px;padding:0}
+.period-presets{display:flex;flex-wrap:wrap;gap:6px}
+.insight-chart .bar.dim{fill:color-mix(in srgb,var(--accent) 32%,transparent)}
+[aria-busy=true]>.insight-kpis,[aria-busy=true]>.insight-card{opacity:.55}

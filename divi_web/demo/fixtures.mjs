@@ -125,7 +125,7 @@ const incomes = { currency: 'ARS', monthly_totals: [], entries: [
   { id: 'a1', month: '2026-11', date: '2026-11-14', amount: 150000, type: 'payment', description: 'Devolución del viaje', source: 'manual' },
   { id: 'a2', month: '2026-10', date: '2026-10-30', amount: 2010000, type: 'salary', description: 'Sueldo Octubre 2026', source: 'payslip' } ] }
 
-export function handle(path, method) {
+export function handle(path, method, query) {
   const route = `${method} ${path}`
   if (path === '/v1/finance/income/analysis') {
     const steps = [{ from: '2026-09', to: '2026-10', months: 1, gross_change_pct: 2.5, net_change_pct: 2.5, inflation_pct: 2.7, real_change_pct: -0.2, beat_inflation: false, raise: true }, { from: '2026-10', to: '2026-11', months: 1, gross_change_pct: 3.7, net_change_pct: 3.7, inflation_pct: 2.4, real_change_pct: 1.3, beat_inflation: true, raise: true }]
@@ -136,7 +136,11 @@ export function handle(path, method) {
   if (route === 'POST /v1/finance/income-entries') { incomes.entries.unshift({ id: `n${incomes.entries.length}`, month: '2026-12', date: '2026-12-05', amount: 100000, type: 'payment', description: 'Ingreso de prueba', source: 'manual' }); return incomes }
   if (path.startsWith('/v1/finance/income-entries')) return incomes
   if (route === 'GET /v1/finance/balance') return balance
-  if (route === 'GET /v1/finance/insights') return insights
+  if (route === 'GET /v1/finance/insights') {
+    const from = query?.get('from') || insights.latest.month, to = query?.get('to') || insights.latest.month
+    const count = (Number(to.slice(0, 4)) - Number(from.slice(0, 4))) * 12 + Number(to.slice(5)) - Number(from.slice(5)) + 1
+    return { ...insights, latest: { ...insights.latest, from, month: to, months: count, total: insights.latest.total * count } }
+  }
   if (route === 'GET /v1/finance/comparisons') return comparisons
   if (route === 'GET /v1/finance/forecast') return forecast
   if (route === 'GET /v1/finance/data/sources') return sources

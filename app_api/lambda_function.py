@@ -17,7 +17,7 @@ import secrets
 import time
 import uuid
 from urllib.parse import urlencode
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -350,7 +350,33 @@ def _monthly_expense_rows(client, bigquery, start: date, end: date) -> tuple[lis
     return _expense_months(client, bigquery, start, end, use_mapping=use_mapping)
 
 
-def finance_insights(identity: dict[str, str]) -> dict[str, Any]:
+def _months_back(month: date, count: int) -> date:
+    year, index = divmod(month.year * 12 + month.month - 1 - count, 12)
+    return date(year, index + 1, 1)
+
+
+def _selected_period(params: dict[str, Any] | None, today: date) -> tuple[date, date] | None:
+    """?from=YYYY-MM&to=YYYY-MM chosen on screen. None keeps the default view."""
+    params = params or {}
+    raw_from, raw_to = str(params.get("from") or ""), str(params.get("to") or "")
+    if not raw_from and not raw_to:
+        return None
+    if not all(re.fullmatch(r"20\d{2}-(0[1-9]|1[0-2])", value) for value in (raw_from, raw_to)):
+        raise ApiError(400, "El período no es válido")
+    first = date(int(raw_from[:4]), int(raw_from[5:]), 1)
+    last = date(int(raw_to[:4]), int(raw_to[5:]), 1)
+    if first > last or last > date(today.year, today.month, 1) or first < _months_back(last, 23):
+        raise ApiError(400, "Elegí un período de hasta 24 meses que no sea futuro")
+    return first, last
+
+
+def _period_end(period: tuple[date, date] | None, today: date) -> date:
+    if period is None:
+        return today
+    return min(today, _months_back(period[1], -1) - timedelta(days=1))
+
+
+def finance_insights(identity: dict[str, str], params: dict[str, Any] | None = None) -> dict[str, Any]:
     """Spending analysis and month-over-month variations for the linked owner."""
     enabled, owner_sub = finance_owner_config()
     if not enabled or not owner_sub:
@@ -360,9 +386,11 @@ def finance_insights(identity: dict[str, str]) -> dict[str, Any]:
 
     client, bigquery = _forecast_bigquery_client()
     today = datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).date()
-    start = date(today.year, today.month, 1)
-    for _ in range(7):
-        start = date(start.year - (start.month == 1), 12 if start.month == 1 else start.month - 1, 1)
+    period = _selected_period(params, today)
+    start = _months_back(date(today.year, today.month, 1), 7)
+    if period:
+        length = (period[1].year - period[0].year) * 12 + period[1].month - period[0].month + 1
+        start = min(start, _months_back(period[0], max(length, 6)))
     try:
         rows, fx_meta = _monthly_expense_rows(client, bigquery, start, today)
     except ApiError:
@@ -371,7 +399,7 @@ def finance_insights(identity: dict[str, str]) -> dict[str, Any]:
         print(f"insights_query_failed: {type(exc).__name__}")
         raise ApiError(503, "No pudimos calcular el análisis de gastos ahora") from exc
 
-    result = build_insights(rows, as_of=today)
+    result = build_insights(rows, as_of=today, period=period)
     result["data_source"] = "etl_aggregated_read_only"
     result["fx"] = fx_meta
     put_audit(identity["user_id"], "finance.insights.read", result["as_of"])
@@ -554,15 +582,19 @@ def finance_data_preview(identity: dict[str, str], params: dict[str, Any]) -> di
     return _data_call(identity, "preview", build)
 
 
-def finance_comparisons(identity: dict[str, str]) -> dict[str, Any]:
+def finance_comparisons(identity: dict[str, str], params: dict[str, Any] | None = None) -> dict[str, Any]:
     """Period comparisons by merchant and category, monthly evolution and payment-method share."""
     client, bigquery = _owner_bigquery(identity)
     today = datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).date()
-    start = date(today.year, today.month, 1)
-    for _ in range(12):
-        start = date(start.year - (start.month == 1), 12 if start.month == 1 else start.month - 1, 1)
+    period = _selected_period(params, today)
+    end = _period_end(period, today)
+    start = _months_back(date(end.year, end.month, 1), 12)
+    selected = None
+    if period:
+        start = min(start, _months_back(period[0], 6))
+        selected = [m for m in (_months_back(period[1], i) for i in range(24)) if m >= period[0]]
     try:
-        expense_rows, fx_meta = _monthly_expense_rows(client, bigquery, start, today)
+        expense_rows, fx_meta = _monthly_expense_rows(client, bigquery, start, end)
         gastos_schema = {
             field.name.lower()
             for field in client.get_table(f"{FORECAST_GCP_PROJECT_ID}.{FORECAST_BQ_DATASET}.{FORECAST_GASTOS_VIEW}").schema
@@ -577,7 +609,7 @@ def finance_comparisons(identity: dict[str, str]) -> dict[str, Any]:
             use_mapping={"flow", "comercio_raw", "comercio_depurado", "categoria", "activo"}.issubset(mapping_schema))
         payment_days = [dict(row.items()) for row in client.query(payment_sql, job_config=bigquery.QueryJobConfig(query_parameters=[
             bigquery.ScalarQueryParameter("start_date", "DATE", start),
-            bigquery.ScalarQueryParameter("end_date", "DATE", today),
+            bigquery.ScalarQueryParameter("end_date", "DATE", end),
         ], use_query_cache=True)).result()]
         converted_payments = fx_rates.convert_rows(payment_days, _fx_series(), day_key="expense_date", currency_key="divisa", amount_key="amount")
         by_method: dict[tuple, float] = {}
@@ -591,9 +623,9 @@ def finance_comparisons(identity: dict[str, str]) -> dict[str, Any]:
         print(f"comparisons_query_failed: {type(exc).__name__}")
         raise ApiError(503, "No pudimos calcular las comparaciones ahora") from exc
     result = {
-        "comparisons": period_comparisons.compare_periods(expense_rows, as_of=today),
-        "evolution": period_comparisons.evolution(expense_rows, as_of=today),
-        "payment_methods": period_comparisons.payment_share(payment_rows, as_of=today),
+        "comparisons": period_comparisons.compare_periods(expense_rows, as_of=end, selected=selected),
+        "evolution": period_comparisons.evolution(expense_rows, as_of=end),
+        "payment_methods": period_comparisons.payment_share(payment_rows, as_of=end, selected=selected),
         "currency": "ARS",
         "fx": fx_meta,
     }
@@ -636,7 +668,15 @@ def _from_dynamo(value: Any) -> Any:
 def _payslip_items(identity: dict[str, str]) -> list[dict[str, Any]]:
     result = table.query(KeyConditionExpression=Key("pk").eq(f"USER#{identity['user_id']}") & Key("sk").begins_with("PAYSLIP#"),
                          ConsistentRead=True)
-    return [_from_dynamo(item) for item in result.get("Items", [])]
+    return [_payslip_view(item) for item in result.get("Items", [])]
+
+
+def _payslip_view(item: dict[str, Any]) -> dict[str, Any]:
+    """Stored slip with its id and kind; older records have neither."""
+    slip = _from_dynamo(item)
+    slip["id"] = slip["sk"].split("#", 1)[1]
+    slip["kind"] = slip.get("kind") or payslip.payslip_kind(slip.get("haberes") or [])
+    return slip
 
 
 def _pdf_text(value: Any) -> str:
@@ -663,14 +703,28 @@ def _pdf_text(value: Any) -> str:
         raise ApiError(400, "No pude leer el texto del PDF") from exc
 
 
+def _keep_older_extra(identity: dict[str, str], slip: dict[str, Any]) -> None:
+    """A bonus saved under the month before this rule existed is moved aside, not overwritten."""
+    if slip["kind"] != "regular":
+        return
+    key = {"pk": f"USER#{identity['user_id']}", "sk": f"PAYSLIP#{slip['period']}"}
+    older = table.get_item(Key=key, ConsistentRead=True).get("Item")
+    if not older or payslip.payslip_kind(older.get("haberes") or []) != "extra":
+        return
+    moved = payslip.payslip_id(slip["period"], "extra", str(older.get("fingerprint") or "anterior"))
+    table.put_item(Item={**older, "sk": f"PAYSLIP#{moved}", "id": moved, "kind": "extra"})
+    table.delete_item(Key=key)
+
+
 def _store_payslip(identity: dict[str, str], text: str) -> dict[str, Any]:
     try:
         slip = payslip.parse_payslip(text)
     except payslip.PayslipError as exc:
         raise ApiError(400, str(exc)) from exc
+    _keep_older_extra(identity, slip)
     # Only the parsed amounts and masked identifiers are stored. The PDF bytes and text are not.
     table.put_item(Item=_to_dynamo({
-        "pk": f"USER#{identity['user_id']}", "sk": f"PAYSLIP#{slip['period']}", **slip,
+        "pk": f"USER#{identity['user_id']}", "sk": f"PAYSLIP#{slip['id']}", **slip,
         "uploaded_at": now(),
     }))
     put_audit(identity["user_id"], "finance.payslip.saved", slip["period"])
@@ -714,11 +768,21 @@ def _income_rows(source, user_id: str, prefix: str) -> list[dict[str, Any]]:
         kwargs['ExclusiveStartKey'] = result['LastEvaluatedKey']
 
 
+def _with_payslips(identity: dict[str, str], source, entries: list[dict[str, Any]], totals: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Adds the payslips uploaded from the salary page. Only the owner has them."""
+    if source is not table:
+        return entries
+    typed = {row['sk'].split('#', 1)[1] for row in totals}
+    slips = _income_rows(table, identity['user_id'], 'PAYSLIP#')
+    return entries + income_entries.payslip_incomes(slips, entries, typed, today=_argentina_today())
+
+
 def income_list(identity: dict[str, str]) -> dict[str, Any]:
     source = _income_table(identity)
     try:
         entries = _income_rows(source, identity['user_id'], income_entries.PREFIX)
         totals = _income_rows(source, identity['user_id'], 'FINANCE_INCOME#')
+        entries = _with_payslips(identity, source, entries, totals)
     except Exception as exc:
         print(f'income_read_failed: {type(exc).__name__}')
         raise ApiError(503, 'No pudimos leer tus ingresos ahora') from None
@@ -754,7 +818,7 @@ def income_add(identity: dict[str, str], payload: Any) -> dict[str, Any]:
     if payload.get('payslip_base64'):
         _owner_only(identity)
         slip = _store_payslip(identity, _pdf_text(payload['payslip_base64']))
-        entry_id, origin = f"payslip-{slip['period']}", 'payslip'
+        entry_id, origin = f"payslip-{slip['id']}", 'payslip'
     elif payload.get('source') == 'file':
         origin = 'file'
     try:
@@ -803,9 +867,13 @@ def payslips_list(identity: dict[str, str]) -> dict[str, Any]:
 
 def payslips_delete(identity: dict[str, str], period: str) -> dict[str, Any]:
     _owner_only(identity)
-    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", period or ""):
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])(-extra-[a-z0-9]{1,8})?", period or ""):
         raise ApiError(400, "Período inválido")
     table.delete_item(Key={"pk": f"USER#{identity['user_id']}", "sk": f"PAYSLIP#{period}"})
+    # The income registered from this payslip goes with it.
+    for row in _income_rows(table, identity['user_id'], income_entries.PREFIX):
+        if row['sk'].endswith(f'#payslip-{period}'):
+            table.delete_item(Key={'pk': row['pk'], 'sk': row['sk']})
     put_audit(identity["user_id"], "finance.payslip.deleted", period)
     return payslips_list(identity)
 
@@ -1024,7 +1092,8 @@ def finance_balance(identity: dict[str, str]) -> dict[str, Any]:
                              ConsistentRead=True)
         incomes = [{'month': row['sk'].split('#', 1)[1], 'amount': row['amount']}
                    for row in result.get('Items', []) if row['sk'].startswith('FINANCE_INCOME#')]
-        entries = [row for row in _income_rows(table, identity['user_id'], income_entries.PREFIX)
+        typed = [row for row in result.get('Items', []) if row['sk'].startswith('FINANCE_INCOME#')]
+        entries = [row for row in _with_payslips(identity, table, _income_rows(table, identity['user_id'], income_entries.PREFIX), typed)
                    if start <= income_entries.parse_key(row['sk'])[0] <= end]
         return build_balance(forecast, income_entries.month_totals(incomes, entries))
     except Exception as exc:
@@ -2199,9 +2268,9 @@ def route(event: dict[str, Any]) -> dict[str, Any]:
     if path == "/v1/finance/investments/import" and method == "POST":
         return response(201, investments_import(identity, payload))
     if path == "/v1/finance/comparisons" and method == "GET":
-        return response(200, finance_comparisons(identity))
+        return response(200, finance_comparisons(identity, event.get("queryStringParameters") or {}))
     if path == "/v1/finance/insights" and method == "GET":
-        return response(200, finance_insights(identity))
+        return response(200, finance_insights(identity, event.get("queryStringParameters") or {}))
     if path == "/v1/finance/data/sources" and method == "GET":
         return response(200, finance_data_sources(identity))
     if path == "/v1/finance/data/files" and method == "GET":

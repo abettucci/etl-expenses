@@ -18,8 +18,11 @@ MONTHS = {
     'enero': 1, 'febrero': 2, 'marzo': 3, 'abril': 4, 'mayo': 5, 'junio': 6,
     'julio': 7, 'agosto': 8, 'septiembre': 9, 'setiembre': 9, 'octubre': 10, 'noviembre': 11, 'diciembre': 12,
 }
-MONEY = r'-?\d{1,3}(?:\.\d{3})*,\d{2}'
-DEDUCTION_PREFIXES = ('aporte', 'impuesto', 'dto', 'descuento', 'retencion')
+# Negative amounts are printed with the sign after the number (1.383.745,73-).
+MONEY = r'-?\d{1,3}(?:\.\d{3})*,\d{2}-?'
+DEDUCTION_PREFIXES = ('aporte', 'impuesto', 'dto', 'descuento', 'retencion', 'dif.imp', 'aj ap')
+# "Days not worked" lines start with "Dto" but are printed as a negative amount of the income columns.
+INCOME_PREFIXES = ('dto días', 'dto dias')
 # Plain-language labels for the deductions the payslip prints.
 DEDUCTION_LABELS = (
     ('sijp', 'Jubilación (SIJP)'),
@@ -35,7 +38,13 @@ class PayslipError(ValueError):
 
 
 def _money(text: str) -> float:
-    return round(float(text.replace('.', '').replace(',', '.')), 2)
+    sign = -1 if '-' in text else 1
+    return round(sign * float(text.replace('-', '').replace('.', '').replace(',', '.')), 2)
+
+
+def _is_deduction(concept: str) -> bool:
+    name = concept.lower().removeprefix('r-')  # "R-" marks a retroactive line of the same concept
+    return name.startswith(DEDUCTION_PREFIXES) and not name.startswith(INCOME_PREFIXES)
 
 
 def _mask(value: str) -> str:
@@ -102,6 +111,17 @@ def _deduction_label(concept: str) -> str:
     return concept.strip()
 
 
+def payslip_kind(haberes: list[dict[str, Any]]) -> str:
+    """'regular' is the monthly salary; an aguinaldo or bonus slip has no base salary ('extra')."""
+    names = (str(h.get('concept', '')).lower().removeprefix('r-') for h in haberes)
+    return 'regular' if any(name.startswith('sueldo b') for name in names) else 'extra'
+
+
+def payslip_id(period: str, kind: str, fingerprint: str) -> str:
+    """One regular slip per month (uploading it again corrects it); extras are kept apart."""
+    return period if kind == 'regular' else f'{period}-extra-{fingerprint[:8]}'
+
+
 def parse_payslip(text: str) -> dict[str, Any]:
     if not isinstance(text, str) or 'concepto' not in text.lower():
         raise PayslipError('El PDF no parece un recibo de sueldo con tabla de conceptos')
@@ -114,7 +134,7 @@ def parse_payslip(text: str) -> dict[str, Any]:
     descuentos: list[dict[str, Any]] = []
     for label, values in _concept_lines(text):
         amount = values[-1]
-        if label.lower().startswith(DEDUCTION_PREFIXES):
+        if _is_deduction(label):
             descuentos.append({'concept': _deduction_label(label), 'amount': amount, 'raw': label})
         else:
             haberes.append({'concept': label, 'amount': amount})
@@ -158,7 +178,13 @@ def parse_payslip(text: str) -> dict[str, Any]:
         'account': _mask(_search(r'N[°º]?\s*Cuenta:?\s*(\d+)', text) or ''),
     }
     deduction_pct = round(deductions / gross * 100, 2) if gross else None
+    fingerprint = hashlib.sha256(f'{period_key}|{printed_gross}|{printed_net}'.encode()).hexdigest()[:16]
+    kind = payslip_kind(haberes)
+    if kind == 'extra':
+        period_label = f'{period_label} (extra)'
     return {
+        'id': payslip_id(period_key, kind, fingerprint),
+        'kind': kind,
         'period': period_key,
         'period_label': period_label,
         'pay_date': _pay_date(text),
@@ -174,15 +200,16 @@ def parse_payslip(text: str) -> dict[str, Any]:
         'net': printed_net,
         'deductions_pct_of_gross': deduction_pct,
         'checks': checks,
-        'fingerprint': hashlib.sha256(f'{period_key}|{printed_gross}|{printed_net}'.encode()).hexdigest()[:16],
+        'fingerprint': fingerprint,
     }
 
 
 def summarize(payslips: list[dict[str, Any]]) -> dict[str, Any]:
-    """Averages and shares across payslips, ordered by period."""
-    ordered = sorted(payslips, key=lambda p: p['period'])
-    if not ordered:
+    """History of every payslip; averages and shares over the monthly salaries."""
+    history = sorted(payslips, key=lambda p: (p['period'], p.get('kind') == 'extra'))
+    if not history:
         return {'count': 0, 'months': [], 'averages': None}
+    ordered = [p for p in history if p.get('kind') != 'extra'] or history
     by_label: dict[str, float] = {}
     for slip in ordered:
         for item in slip['descuentos']:
@@ -192,8 +219,8 @@ def summarize(payslips: list[dict[str, Any]]) -> dict[str, Any]:
     deductions_total = sum(s['deductions'] for s in ordered)
     return {
         'count': count,
-        'months': [{'period': s['period'], 'period_label': s['period_label'], 'gross': s['gross'], 'deductions': s['deductions'],
-                    'net': s['net'], 'deductions_pct_of_gross': s['deductions_pct_of_gross']} for s in ordered],
+        'months': [{'id': s.get('id') or s['period'], 'period': s['period'], 'period_label': s['period_label'], 'gross': s['gross'],
+                    'deductions': s['deductions'], 'net': s['net'], 'deductions_pct_of_gross': s['deductions_pct_of_gross']} for s in history],
         'averages': {
             'gross': round(gross_total / count, 2), 'deductions': round(deductions_total / count, 2),
             'net': round(sum(s['net'] for s in ordered) / count, 2),

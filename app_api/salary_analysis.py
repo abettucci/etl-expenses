@@ -51,7 +51,7 @@ def inflation_between(start_exclusive: str, end_inclusive: str, inflation: dict[
 
 def analyze(payslips: list[dict[str, Any]], inflation: dict[str, float], *, year: int | None = None) -> dict[str, Any]:
     slips = sorted(
-        ({'period': p['period'], 'gross': float(p['gross']), 'net': float(p['net'])} for p in payslips if p.get('period')),
+        ({'period': p['period'], 'gross': float(p['gross']), 'net': float(p['net'])} for p in payslips if p.get('period') and p.get('kind') != 'extra'),
         key=lambda s: s['period'])
     steps: list[dict[str, Any]] = []
     for previous, current in zip(slips, slips[1:]):

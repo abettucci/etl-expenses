@@ -61,7 +61,9 @@ def _movement(name: str, current: float, previous: float, baseline: float, total
     }
 
 
-def build_insights(rows: list[dict[str, Any]], *, as_of: date) -> dict[str, Any]:
+def build_insights(rows: list[dict[str, Any]], *, as_of: date,
+                   period: tuple[date, date] | None = None) -> dict[str, Any]:
+    """Analysis of a period against the one before it. Default: the last closed month."""
     current_month = date(as_of.year, as_of.month, 1)
     by_month: dict[date, float] = defaultdict(float)
     by_category: dict[date, dict[str, float]] = defaultdict(lambda: defaultdict(float))
@@ -75,53 +77,75 @@ def build_insights(rows: list[dict[str, Any]], *, as_of: date) -> dict[str, Any]
         by_category[month][_label(str(row.get('category') or ''))] += amount
         by_merchant[month][_label(str(row.get('merchant') or ''))] += amount
 
-    closed = sorted(month for month in by_month if month < current_month)[-6:]
+    history = sorted(by_month)
+    closed = [month for month in history if month < current_month]
+    if period:
+        selected = [month for month in history if period[0] <= month <= period[1]]
+    else:
+        selected = closed[-1:] if len(closed) >= 2 else []
+    before = [month for month in history if selected and month < selected[0]]
+    length = len(selected)
+    # Chart and trends end where the selection ends, and always show at least six months.
+    upto = [month for month in closed if not period or month <= period[1]]
+    closed = upto[-max(6, length):]
     series = [{'month': m.strftime('%Y-%m'), 'total': round(by_month[m], 2), 'partial': False} for m in closed]
     spent_now = by_month.get(current_month, 0.0)
-    if spent_now:
+    if spent_now and (not period or period[1] >= current_month):
         series.append({'month': current_month.strftime('%Y-%m'), 'total': round(spent_now, 2), 'partial': True})
 
     result: dict[str, Any] = {
         'currency': 'ARS',
         'as_of': as_of.isoformat(),
         'months': series,
-        'has_history': len(closed) >= 2,
+        'has_history': bool(selected),
         'current_month': _current_month(as_of, spent_now, by_month[closed[-1]] if closed else 0.0),
     }
-    if len(closed) < 2:
+    if not selected:
         result.update({'latest': None, 'categories': [], 'merchants_up': [], 'merchants_down': [],
                        'new_merchants': [], 'category_trend': {}, 'insights': []})
         return result
 
-    latest, previous = closed[-1], closed[-2]
-    baseline_months = closed[-1 - BASELINE_MONTHS:-1]
-    total_latest, total_previous = by_month[latest], by_month[previous]
-    baseline_total = sum(by_month[m] for m in baseline_months) / len(baseline_months)
+    previous_months = before[-length:]
+    baseline_months = before[-BASELINE_MONTHS:]
+    total_latest = sum(by_month[m] for m in selected)
+    total_previous = sum(by_month[m] for m in previous_months)
+
+    def baseline_of(values) -> float:
+        # Average month before the selection, scaled to the length of the selection.
+        return sum(values(m) for m in baseline_months) / len(baseline_months) * length if baseline_months else 0.0
+
+    baseline_total = baseline_of(lambda m: by_month[m])
     result['latest'] = {
-        'month': latest.strftime('%Y-%m'), 'total': round(total_latest, 2),
-        'previous_month': previous.strftime('%Y-%m'), 'previous_total': round(total_previous, 2),
+        'month': selected[-1].strftime('%Y-%m'), 'from': selected[0].strftime('%Y-%m'), 'months': length,
+        'partial': selected[-1] == current_month, 'total': round(total_latest, 2),
+        'previous_month': previous_months[-1].strftime('%Y-%m') if previous_months else None,
+        'previous_total': round(total_previous, 2),
         'change_abs': round(total_latest - total_previous, 2), 'change_pct': _pct(total_latest - total_previous, total_previous),
         'baseline_total': round(baseline_total, 2), 'vs_baseline_pct': _pct(total_latest - baseline_total, baseline_total),
     }
 
     def baseline_for(table: dict[date, dict[str, float]], name: str) -> float:
-        return sum(table[m].get(name, 0.0) for m in baseline_months) / len(baseline_months)
+        return baseline_of(lambda m: table[m].get(name, 0.0) if m in table else 0.0)
 
-    names = set(by_category[latest]) | set(by_category[previous])
-    categories = [_movement(n, by_category[latest].get(n, 0.0), by_category[previous].get(n, 0.0),
-                            baseline_for(by_category, n), total_latest) for n in names]
+    def total_of(table: dict[date, dict[str, float]], months: list[date], name: str) -> float:
+        return sum(table[m].get(name, 0.0) for m in months if m in table)
+
+    def names_in(table: dict[date, dict[str, float]]) -> set[str]:
+        return {name for m in selected + previous_months if m in table for name in table[m]}
+
+    categories = [_movement(n, total_of(by_category, selected, n), total_of(by_category, previous_months, n),
+                            baseline_for(by_category, n), total_latest) for n in names_in(by_category)]
     categories.sort(key=lambda item: item['current'], reverse=True)
     result['categories'] = categories[:TOP_CATEGORIES]
 
-    names = set(by_merchant[latest]) | set(by_merchant[previous])
-    merchants = [_movement(n, by_merchant[latest].get(n, 0.0), by_merchant[previous].get(n, 0.0),
-                           baseline_for(by_merchant, n), total_latest) for n in names]
+    merchants = [_movement(n, total_of(by_merchant, selected, n), total_of(by_merchant, previous_months, n),
+                           baseline_for(by_merchant, n), total_latest) for n in names_in(by_merchant)]
     result['merchants_up'] = sorted((m for m in merchants if m['change_abs'] > 0),
                                     key=lambda m: m['change_abs'], reverse=True)[:TOP_ITEMS]
     result['merchants_down'] = sorted((m for m in merchants if m['change_abs'] < 0),
                                       key=lambda m: m['change_abs'])[:TOP_ITEMS]
-    seen_before = set().union(*(set(by_merchant[m]) for m in closed[:-1]))
-    result['new_merchants'] = sorted((m for m in merchants if m['current'] > 0 and m['name'] not in seen_before),
+    seen_before = set().union(*(set(by_merchant[m]) for m in before[-6:]))
+    result['new_merchants'] = sorted((m for m in merchants if before and m['current'] > 0 and m['name'] not in seen_before),
                                      key=lambda m: m['current'], reverse=True)[:TOP_ITEMS]
 
     window_totals = {name: sum(by_category[m].get(name, 0.0) for m in closed)
@@ -129,7 +153,7 @@ def build_insights(rows: list[dict[str, Any]], *, as_of: date) -> dict[str, Any]
     top_names = sorted(window_totals, key=window_totals.get, reverse=True)[:TOP_ITEMS]
     result['category_trend'] = {name: [round(by_category[m].get(name, 0.0), 2) for m in closed] for name in top_names}
     result['trend_months'] = [m.strftime('%Y-%m') for m in closed]
-    result['insights'] = _insights(result, total_latest)
+    result['insights'] = _insights(result, total_latest, with_pace=period is None)
     return result
 
 
@@ -144,7 +168,7 @@ def _current_month(as_of: date, spent: float, reference_total: float) -> dict[st
     }
 
 
-def _insights(result: dict[str, Any], total_latest: float) -> list[dict[str, Any]]:
+def _insights(result: dict[str, Any], total_latest: float, *, with_pace: bool = True) -> list[dict[str, Any]]:
     """Short, ranked findings. Each has a kind, a severity and the numbers behind it."""
     items: list[dict[str, Any]] = []
     latest = result['latest']
@@ -167,7 +191,7 @@ def _insights(result: dict[str, Any], total_latest: float) -> list[dict[str, Any
         if top['current'] >= total_latest * MATERIAL_SHARE:
             items.append({'kind': 'new_merchant', 'severity': 'info', 'name': top['name'], 'current': top['current']})
     pace = result['current_month']
-    if pace['vs_latest_closed_pct'] is not None and pace['days_elapsed'] >= 5 and abs(pace['vs_latest_closed_pct']) >= 10:
+    if with_pace and pace['vs_latest_closed_pct'] is not None and pace['days_elapsed'] >= 5 and abs(pace['vs_latest_closed_pct']) >= 10:
         items.append({'kind': 'pace', 'severity': 'up' if pace['vs_latest_closed_pct'] > 0 else 'down',
                       'projected': pace['projected'], 'change_pct': pace['vs_latest_closed_pct']})
     return items

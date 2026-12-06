@@ -5,13 +5,13 @@ import { IncomeAnalysis } from './salary-analysis'
 type Api = (path: string, method?: string, body?: unknown) => Promise<unknown>
 type Concept = { concept: string; amount: number }
 type Payslip = {
-  period: string; period_label: string; pay_date: string | null; employer: string | null; position: string | null
+  id?: string; kind?: 'regular' | 'extra'; period: string; period_label: string; pay_date: string | null; employer: string | null; position: string | null
   level: string | null; bank: string | null; identifiers: { cuil: string; legajo: string; account: string }
   haberes: Concept[]; descuentos: Concept[]; gross: number; deductions: number; net: number; deductions_pct_of_gross: number | null
 }
 type Summary = {
   count: number
-  months: { period: string; period_label: string; gross: number; deductions: number; net: number; deductions_pct_of_gross: number | null }[]
+  months: { id?: string; period: string; period_label: string; gross: number; deductions: number; net: number; deductions_pct_of_gross: number | null }[]
   averages: { gross: number; deductions: number; net: number; deductions_pct_of_gross: number | null } | null
   deductions_by_concept: { concept: string; average: number; pct_of_gross: number | null }[]
 }
@@ -68,16 +68,16 @@ export function PayslipsTab({ api }: { api: Api }) {
     } finally { setStatus('ready') }
   }
 
-  async function remove(period: string) {
-    if (!window.confirm(`¿Borrar el recibo de ${period}?`)) return
+  async function remove(id: string, label: string) {
+    if (!window.confirm(`¿Borrar el recibo de ${label}?`)) return
     setStatus('busy')
-    try { setReport(await api(`/v1/finance/payslips/${period}`, 'DELETE') as Report); setMessage('Recibo borrado.') }
+    try { setReport(await api(`/v1/finance/payslips/${id}`, 'DELETE') as Report); setMessage('Recibo borrado.') }
     catch (e) { setError(e instanceof Error ? e.message : 'No pudimos borrar el recibo.') }
     finally { setStatus('ready') }
   }
 
   if (status === 'loading' && !report) return <p className="data-empty">Leyendo tus recibos…</p>
-  const latest = report?.payslips[0]
+  const latest = report?.payslips.find(p => p.kind !== 'extra') ?? report?.payslips[0]
   const avg = report?.summary.averages
 
   return <div className="data-stack">
@@ -112,9 +112,9 @@ export function PayslipsTab({ api }: { api: Api }) {
         <ExportMenu title="Recibos de sueldo" filename="recibos-de-sueldo" columns={HISTORY_COLUMNS} rows={report.summary.months as unknown as Record<string, unknown>[]} /></div>
       <div className="data-table-wrap"><table className="data-table">
         <thead><tr><th>Período</th><th>Bruto</th><th>Descuentos</th><th>Neto</th><th>% del bruto</th><th></th></tr></thead>
-        <tbody>{report.summary.months.slice().reverse().map(m => <tr key={m.period}>
+        <tbody>{report.summary.months.slice().reverse().map(m => <tr key={m.id ?? m.period}>
           <td>{m.period_label}</td><td>{cash(m.gross)}</td><td>{cash(m.deductions)}</td><td>{cash(m.net)}</td><td>{pct(m.deductions_pct_of_gross)}</td>
-          <td><button className="text-link" onClick={() => void remove(m.period)}>Borrar</button></td></tr>)}</tbody></table></div>
+          <td><button className="text-link" onClick={() => void remove(m.id ?? m.period, m.period_label)}>Borrar</button></td></tr>)}</tbody></table></div>
     </section>}
 
     {latest && <section className="data-card">

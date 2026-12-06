@@ -70,19 +70,24 @@ def _aggregate(rows: list[dict[str, Any]], key: str, fallback: str) -> dict[date
     return table
 
 
-def _compare_dimension(table: dict[date, dict[str, float]], current: date, closed3: list[date], closed6: list[date]) -> dict[str, Any]:
-    names = set(table.get(current, {}))
+def _compare_dimension(table: dict[date, dict[str, float]], selected: list[date], closed3: list[date], closed6: list[date]) -> dict[str, Any]:
+    length = len(selected)
+    current_values: dict[str, float] = defaultdict(float)
+    for month in selected:
+        for name, amount in table.get(month, {}).items():
+            current_values[name] += amount
+    names = set(current_values)
     for month in closed6:
         names |= set(table.get(month, {}))
-    now_total = sum(table.get(current, {}).values())
-    avg3_total = sum(sum(table.get(m, {}).values()) for m in closed3) / 3 if closed3 else 0.0
-    avg6_total = sum(sum(table.get(m, {}).values()) for m in closed6) / 6 if closed6 else 0.0
+    now_total = sum(current_values.values())
+    avg3_total = sum(sum(table.get(m, {}).values()) for m in closed3) / 3 * length if closed3 else 0.0
+    avg6_total = sum(sum(table.get(m, {}).values()) for m in closed6) / 6 * length if closed6 else 0.0
 
     items = []
     for name in names:
-        now = table.get(current, {}).get(name, 0.0)
-        avg3 = sum(table.get(m, {}).get(name, 0.0) for m in closed3) / 3 if closed3 else 0.0
-        avg6 = sum(table.get(m, {}).get(name, 0.0) for m in closed6) / 6 if closed6 else 0.0
+        now = current_values.get(name, 0.0)
+        avg3 = sum(table.get(m, {}).get(name, 0.0) for m in closed3) / 3 * length if closed3 else 0.0
+        avg6 = sum(table.get(m, {}).get(name, 0.0) for m in closed6) / 6 * length if closed6 else 0.0
         share_now = _pct(now, now_total)
         share_avg3 = _pct(avg3, avg3_total)
         share_avg6 = _pct(avg6, avg6_total)
@@ -99,9 +104,14 @@ def _compare_dimension(table: dict[date, dict[str, float]], current: date, close
         'current': round(now_total, 2), 'avg_3m': round(avg3_total, 2), 'avg_6m': round(avg6_total, 2)}}
 
 
-def compare_periods(rows: list[dict[str, Any]], *, as_of: date) -> dict[str, Any]:
+def compare_periods(rows: list[dict[str, Any]], *, as_of: date, selected: list[date] | None = None) -> dict[str, Any]:
+    """The selected months (default: the month of ``as_of``) against the months before them.
+
+    With several months the averages are scaled to the same length.
+    """
     current = date(as_of.year, as_of.month, 1)
-    closed = _window(current, 6)
+    months = sorted(selected) if selected else [current]
+    closed = _window(months[0], 6)
     days = calendar.monthrange(as_of.year, as_of.month)[1]
     categories = _aggregate(rows, 'category', 'Sin categoría')
     merchants = _aggregate(rows, 'merchant', 'Sin comercio')
@@ -110,13 +120,14 @@ def compare_periods(rows: list[dict[str, Any]], *, as_of: date) -> dict[str, Any
     return {
         'as_of': as_of.isoformat(),
         'partial_month': current.strftime('%Y-%m'),
+        'selected': [m.strftime('%Y-%m') for m in months],
         'days_elapsed': as_of.day,
         'days_in_month': days,
         'projected_total': round(total_now / max(as_of.day, 1) * days, 2) if total_now else 0.0,
         'windows': {'current': current.strftime('%Y-%m'),
                     'avg_3m': [m.strftime('%Y-%m') for m in closed3], 'avg_6m': [m.strftime('%Y-%m') for m in closed6]},
-        'categories': _compare_dimension(categories, current, closed3, closed6),
-        'merchants': _compare_dimension(merchants, current, closed3, closed6),
+        'categories': _compare_dimension(categories, months, closed3, closed6),
+        'merchants': _compare_dimension(merchants, months, closed3, closed6),
     }
 
 
@@ -141,10 +152,11 @@ def evolution(rows: list[dict[str, Any]], *, as_of: date, months: int = EVOLUTIO
     return {'months': series, 'window_total': round(sum(totals.values()), 2)}
 
 
-def payment_share(rows: list[dict[str, Any]], *, as_of: date, months: int = 6) -> dict[str, Any]:
+def payment_share(rows: list[dict[str, Any]], *, as_of: date, months: int = 6,
+                  selected: list[date] | None = None) -> dict[str, Any]:
     """Share of spending by payment method over the last closed months plus the current month."""
     current = date(as_of.year, as_of.month, 1)
-    window = set(_window(current, months)) | {current}
+    window = set(selected) if selected else set(_window(current, months)) | {current}
     by_method: dict[str, float] = defaultdict(float)
     by_month: dict[date, dict[str, float]] = defaultdict(lambda: defaultdict(float))
     for row in rows:
