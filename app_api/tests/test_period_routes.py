@@ -1,4 +1,5 @@
 import json
+from datetime import date
 import sys
 import unittest
 from pathlib import Path
@@ -49,6 +50,15 @@ class PeriodRouteTests(unittest.TestCase):
         self.assertEqual(status, 200, body)
         self.assertEqual((status, body['comparisons']['selected']), (200, ['2026-01', '2026-02']))
         self.assertEqual(self.queried[-1][1].isoformat(), '2026-02-28')
+
+    def test_expense_detail_route_returns_rows_and_sources(self):
+        row = {'expense_date': date(2026, 1, 5), 'merchant': 'a', 'category': 'b', 'divisa': 'ARS', 'amount': 10.0,
+               'source': 'mp_data', 'method': 'available_money', 'product': None, 'detail': 'nota'}
+        converted = {'rows': [{**row, 'amount_ars': 10.0}], **FX, 'skipped': 0}
+        with patch.object(self.api, '_run_bigquery', return_value=[row]), patch.object(self.api.fx_rates, 'convert_rows', return_value=converted):
+            status, body = self.call('/v1/finance/expenses/detail', {'from': '2026-01', 'to': '2026-01'})
+        self.assertEqual(status, 200, body)
+        self.assertEqual((body['total_ars'], body['sources'][0]['label'], body['rows'][0]['note']), (10.0, 'Mercado Pago · dinero en cuenta', 'nota'))
 
     def test_invalid_periods_are_refused(self):
         for params in [{'from': '2026-02', 'to': '2026-01'}, {'from': 'x', 'to': '2026-01'}, {'from': '2026-01'},

@@ -45,7 +45,7 @@ QUALITY_FILTERS = {
     'no_category': "(categoria IS NULL OR TRIM(CAST(categoria AS STRING)) = '')",
 }
 TX_SORTABLE = None  # set below: every column the movements grid shows can be sorted
-TX_COLUMNS = ['fecha', 'comercio', 'categoria', 'producto', 'tipo_movimiento', 'monto_total', 'divisa', 'extraido_de',
+TX_COLUMNS = ['fecha', 'comercio', 'categoria', 'producto', 'tipo_movimiento', 'monto_total', 'divisa', 'monto_en_pesos', 'extraido_de',
               'metodo_pago', 'tarjeta', 'nro_tarjeta', 'cuotas', 'detalles', 'transaction_key']
 # Every movement column can be sorted, except the card number: ordering by it would reveal its order.
 TX_SORTABLE = set(TX_COLUMNS) - {'nro_tarjeta'}
@@ -268,7 +268,8 @@ def _like(value: str) -> str:
     return '%' + value.lower().replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
 
 
-def transactions_query(project: str, dataset: str, view: str, filters: dict[str, Any]) -> tuple[str, list[Param]]:
+def transactions_query(project: str, dataset: str, view: str, filters: dict[str, Any],
+                       rates: list[tuple[date, float]] | None = None) -> tuple[str, list[Param]]:
     where: list[str] = []
     params: list[Param] = []
     equality = {'source': 'extraido_de', 'currency': 'divisa', 'category': 'categoria'}
@@ -297,9 +298,28 @@ def transactions_query(project: str, dataset: str, view: str, filters: dict[str,
     params += [('limit', 'INT64', filters['limit']), ('offset', 'INT64', filters['offset'])]
     select = ', '.join('CAST(nro_tarjeta AS STRING) AS nro_tarjeta' if c == 'nro_tarjeta' else c for c in TX_COLUMNS)
     clause = ('WHERE ' + ' AND '.join(where)) if where else ''
+    # Dollar rows are converted with the official rate of their day, inside the query so it can sort by it.
+    # Without rates (source down) dollar rows keep an empty peso equivalent.
+    fx_cte, fx_join, dollars = '', '', 'NULL'
+    if rates:
+        params += [('fx_days', 'ARRAY<DATE>', [day for day, _ in rates]),
+                   ('fx_rates', 'ARRAY<FLOAT64>', [rate for _, rate in rates])]
+        fx_cte = 'fx AS (SELECT day, @fx_rates[OFFSET(i)] AS rate FROM UNNEST(@fx_days) AS day WITH OFFSET AS i),'
+        fx_join = 'LEFT JOIN fx ON fx.day = DATE(v.fecha)'
+        dollars = 'ROUND(SAFE_CAST(v.monto_total AS FLOAT64) * fx.rate, 2)'
     sql = f"""
+    WITH {fx_cte}
+    movimientos AS (
+      SELECT v.*,
+        CASE UPPER(TRIM(CAST(v.divisa AS STRING)))
+          WHEN 'ARS' THEN SAFE_CAST(v.monto_total AS FLOAT64)
+          WHEN 'USD' THEN {dollars}
+        END AS monto_en_pesos
+      FROM {_qualified(project, dataset, view)} AS v
+      {fx_join}
+    )
     SELECT {select}, COUNT(*) OVER() AS _total
-    FROM {_qualified(project, dataset, view)}
+    FROM movimientos
     {clause}
     ORDER BY {filters['sort']} {filters['dir'].upper()} NULLS LAST, transaction_key
     LIMIT @limit OFFSET @offset
