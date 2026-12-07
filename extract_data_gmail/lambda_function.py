@@ -21,6 +21,8 @@ from google.oauth2 import service_account
 pd.set_option('display.max_columns', None)
 pd.set_option('display.max_rows', None)
 
+import recover
+
 BANK_BUCKET = os.environ['BANK_BUCKET_NAME']
 MARKET_BUCKET = os.environ['MARKET_BUCKET_NAME']
 MP_TRANSFER_BUCKET = os.environ['MP_TRANSFER_BUCKET_NAME']
@@ -673,7 +675,52 @@ def carga_inicial_desde_s3(table_name):
                 if status != "SUCCEEDED":
                     print(f"⚠️ Ejecución fallida para s3 file {key}: {status}")
     
+def recover_missed_emails(event, context):
+    """Loads what arrived while ingestion was down. Only reachable by a direct (IAM) invocation."""
+    gmail_service = build('gmail', 'v1', credentials=auth_google('gcp_api_credentials'))
+    bq_client = get_bigquery_client()
+    s3_client = boto3.client('s3')
+    sfn_client = boto3.client('stepfunctions')
+    marks = boto3.resource('dynamodb').Table('gmail-pubsub-dedup')
+    flows = {'BANK': BANK_STEP_FUNCTION_ARN, 'BANK_TRANSFER': BANK_TRANSFER_STEP_FUNCTION_ARN,
+             'TICKET': MARKET_STEP_FUNCTION_ARN, 'MP_TRANSFER': MP_TRANSFER_STEP_FUNCTION_ARN}
+    rules = {'bank_sender': BANK_EMAIL_SENDER, 'bank_transfer': BANK_SUBJECT_TRANSFER, 'bank_payments': BANK_SUBJECTS_PAYMENTS,
+             'market_senders': MARKET_EMAIL_SENDERS, 'market_subject': MARKET_SUBJECT,
+             'mp_senders': MP_EMAIL_SENDERS, 'mp_transfer': MP_SUBJECT_TRANSFER}
+
+    def list_ids(query):
+        ids, token = [], None
+        while True:
+            page = gmail_service.users().messages().list(userId='me', q=query, pageToken=token).execute()
+            ids += [m['id'] for m in page.get('messages', [])]
+            token = page.get('nextPageToken')
+            if not token:
+                return list(reversed(ids))  # oldest first
+
+    def process(_kind, mail):
+        sender = recover.sender_address(mail['sender'])
+        response = dispatch_processor(mail, 'raw/', MARKET_BUCKET, BANK_BUCKET, s3_client, sender, mail['subject'])
+        if not should_start_step_function(response):
+            return False
+        arn = flows.get(response.get('body', {}).get('etl_flow', ''))
+        return bool(arn) and run_step_function_sync(sfn_client, arn, response, poll_interval=5)[0] == 'SUCCEEDED'
+
+    return recover.run(
+        since=event.get('since'), load=event.get('load') is True, rules=rules, list_ids=list_ids,
+        read=lambda message_id: process_email(message_id, gmail_service),
+        loaded_ids=lambda table, column: get_message_ids_loaded_in_bigquery(bq_client, table, column),
+        is_done=lambda message_id: 'Item' in marks.get_item(Key={'pubsub_message_id': f'recover#{message_id}'}),
+        process=process,
+        mark_done=lambda message_id: marks.put_item(Item={'pubsub_message_id': f'recover#{message_id}',
+                                                          'processed_at': int(time.time()), 'ttl': int(time.time()) + 90 * 86400}),
+        has_time=lambda: context.get_remaining_time_in_millis() > 180_000)
+
+
 def lambda_handler(event, context):
+    # API Gateway events always carry headers and never a top-level "action".
+    if event.get('action') == 'recover' and 'headers' not in event:
+        return recover_missed_emails(event, context)
+
     print("📨 Event received:", json.dumps(event))
     
     headers = event.get("headers", {})

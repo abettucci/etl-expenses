@@ -6,7 +6,7 @@ COPY requirements.txt .
 RUN pip install -r requirements.txt --no-cache-dir
 
 # Copiar el código de la lambda
-COPY lambda_function.py ${LAMBDA_TASK_ROOT}
+COPY lambda_function.py recover.py ${LAMBDA_TASK_ROOT}/
 
 # Limpieza opcional
 RUN rm -rf /var/cache/pip/* /tmp/* /var/tmp/*
