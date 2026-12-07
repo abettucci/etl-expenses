@@ -234,10 +234,31 @@ def extract_mercado_pago_reports(event, access_token):
 
     return key
 
+def summarize_reports(reports, since):
+    """Names and ids of the reports created since a date (AAAA-MM-DD). No amounts or account data."""
+    if not isinstance(reports, list):
+        raise ValueError("Mercado Pago no devolvió una lista de reportes")
+    rows = []
+    for item in reports:
+        name, created = str(item.get("file_name") or ""), str(item.get("date_created") or "")
+        if not name or created[:10] < since:
+            continue
+        # The pipeline works with the .csv name even when Mercado Pago produced an .xlsx.
+        rows.append({"file_name": re.sub(r"\.xlsx$", ".csv", name), "report_id": str(item.get("id") or ""),
+                     "created": created[:10], "begin": str(item.get("begin_date") or "")[:10],
+                     "end": str(item.get("end_date") or "")[:10]})
+    return sorted(rows, key=lambda row: (row["created"], row["file_name"]))
+
 # En el event vienen los parametros enviados por la lambda del webhook de MP
 def lambda_handler(event, context):
     try:
         access_token = auth_mp()
+        # Direct (IAM) invocation to find reports that never reached the pipeline. Read only.
+        if event.get("action") == "list_reports":
+            since = str(event.get("since") or "")
+            if not re.fullmatch(r"20\d{2}-\d{2}-\d{2}", since):
+                raise ValueError("since va como AAAA-MM-DD")
+            return {"reports": summarize_reports(get_reports(access_token), since)}
         key = extract_mercado_pago_reports(event, access_token)
         return {
             "key": key
