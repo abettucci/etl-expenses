@@ -51,7 +51,8 @@ class DataRouteTests(unittest.TestCase):
         for item in [patch.object(self.api, 'table', self.table), patch.object(self.api, 'ensure_profile', return_value={}),
                      patch.object(self.api, 'FORECAST_ENABLED', True), patch.object(self.api, 'FORECAST_OWNER_SUB', 'owner'),
                      patch.object(self.api, 'FORECAST_GCP_PROJECT_ID', 'hazel-pillar-400222'),
-                     patch.object(self.api, 'FORECAST_BQ_DATASET', 'PRD')]:
+                     patch.object(self.api, 'FORECAST_BQ_DATASET', 'PRD'),
+                     patch.object(self.api.fx_rates, 'official_series', return_value=[])]:
             item.start()
             self.addCleanup(item.stop)
 

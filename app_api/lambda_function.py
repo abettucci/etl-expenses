@@ -46,6 +46,7 @@ import payslip
 import income_entries
 import balanz
 from forecast import payment_methods_query
+from forecast import DETAIL_LIMIT, breakdown_by_source, expense_detail_query, source_label
 from merchant_mappings import (
     FLOW_LABELS,
     SUPPORTED_FLOWS,
@@ -479,7 +480,8 @@ def _owner_bigquery(identity: dict[str, str]):
 
 def _run_bigquery(client, bigquery, sql: str, params=()) -> list[dict[str, Any]]:
     config = bigquery.QueryJobConfig(
-        query_parameters=[bigquery.ScalarQueryParameter(name, kind, value) for name, kind, value in params],
+        query_parameters=[bigquery.ArrayQueryParameter(name, kind[6:-1], value) if kind.startswith("ARRAY<")
+                          else bigquery.ScalarQueryParameter(name, kind, value) for name, kind, value in params],
         use_query_cache=True, maximum_bytes_billed=DATA_MAX_BYTES)
     return [dict(row.items()) for row in client.query(sql, job_config=config).result()]
 
@@ -559,8 +561,15 @@ def finance_data_catalog(identity: dict[str, str]) -> dict[str, Any]:
 def finance_data_transactions(identity: dict[str, str], params: dict[str, Any]) -> dict[str, Any]:
     def build(client, bigquery):
         filters = data_explorer.parse_transaction_params(params)
+        try:
+            series = fx_rates.official_series()
+        except fx_rates.FxError as exc:
+            print(f"movements_fx_unavailable: {exc}")
+            series = []  # The movements still load; dollar rows just have no peso equivalent.
+        today = datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).date()
         sql, query_params = data_explorer.transactions_query(
-            FORECAST_GCP_PROJECT_ID, FORECAST_BQ_DATASET, FORECAST_GASTOS_VIEW, filters)
+            FORECAST_GCP_PROJECT_ID, FORECAST_BQ_DATASET, FORECAST_GASTOS_VIEW, filters,
+            rates=fx_rates.daily_rates(series, until=today))
         rows = _run_bigquery(client, bigquery, sql, query_params)
         total = int(rows[0]["_total"]) if rows else (0 if filters["offset"] == 0 else None)
         return {"columns": data_explorer.TX_COLUMNS, "rows": data_explorer.shape_rows(rows, data_explorer.TX_COLUMNS),
@@ -580,6 +589,41 @@ def finance_data_preview(identity: dict[str, str], params: dict[str, Any]) -> di
                 "rows": data_explorer.shape_rows(rows, request["columns"]), "limit": request["limit"],
                 "offset": request["offset"], "sort": request["sort"], "dir": request["dir"]}
     return _data_call(identity, "preview", build)
+
+
+def finance_expense_detail(identity: dict[str, str], params: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The individual expenses behind a period's total, and how much came from each source."""
+    client, bigquery = _owner_bigquery(identity)
+    today = datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).date()
+    period = _selected_period(params, today)
+    if period is None:
+        last = _months_back(date(today.year, today.month, 1), 1)
+        period = (last, last)
+    try:
+        mapping_schema = {field.name.lower() for field in client.get_table(
+            f"{FORECAST_GCP_PROJECT_ID}.{FORECAST_BQ_DATASET}.{FORECAST_MAPPING_TABLE}").schema}
+        sql = expense_detail_query(
+            project_id=FORECAST_GCP_PROJECT_ID, dataset=FORECAST_BQ_DATASET, gastos_view=FORECAST_GASTOS_VIEW,
+            mapping_table=FORECAST_MAPPING_TABLE,
+            use_mapping={"flow", "comercio_raw", "comercio_depurado", "categoria", "activo"}.issubset(mapping_schema))
+        raw = _run_bigquery(client, bigquery, sql, [("start_date", "DATE", period[0]),
+                                                    ("end_date", "DATE", _period_end(period, today))])
+        converted = fx_rates.convert_rows(raw, _fx_series(), day_key="expense_date", currency_key="divisa", amount_key="amount")
+    except ApiError:
+        raise
+    except Exception as exc:
+        print(f"expense_detail_failed: {type(exc).__name__}")
+        raise ApiError(503, "No pudimos traer el detalle de los gastos ahora") from exc
+    rows = [{"date": row["expense_date"].isoformat() if isinstance(row["expense_date"], date) else str(row["expense_date"])[:10],
+             "merchant": row["merchant"], "category": row["category"], "currency": row["divisa"],
+             "amount": round(float(row["amount"]), 2), "amount_ars": round(row["amount_ars"], 2),
+             "source_label": source_label(row.get("source"), row.get("method")),
+             "note": " · ".join(str(v).strip() for v in (row.get("product"), row.get("detail")) if v and str(v).strip())}
+            for row in converted["rows"]]
+    put_audit(identity["user_id"], "finance.expenses.detail", period[0].strftime("%Y-%m"))
+    return {"from": period[0].strftime("%Y-%m"), "to": period[1].strftime("%Y-%m"), "rows": rows,
+            "sources": breakdown_by_source(rows), "total_ars": round(sum(r["amount_ars"] for r in rows), 2),
+            "truncated": len(raw) >= DETAIL_LIMIT}
 
 
 def finance_comparisons(identity: dict[str, str], params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -2267,6 +2311,8 @@ def route(event: dict[str, Any]) -> dict[str, Any]:
         return response(200, investments_summary(identity))
     if path == "/v1/finance/investments/import" and method == "POST":
         return response(201, investments_import(identity, payload))
+    if path == "/v1/finance/expenses/detail" and method == "GET":
+        return response(200, finance_expense_detail(identity, event.get("queryStringParameters") or {}))
     if path == "/v1/finance/comparisons" and method == "GET":
         return response(200, finance_comparisons(identity, event.get("queryStringParameters") or {}))
     if path == "/v1/finance/insights" and method == "GET":
