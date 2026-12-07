@@ -14,7 +14,7 @@ import bisect
 import json
 import time
 import urllib.request
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 SOURCE_URL = 'https://api.argentinadatos.com/v1/cotizaciones/dolares'
@@ -75,6 +75,22 @@ def official_series(now: float | None = None) -> list[tuple[date, float]]:
         raise FxError(type(exc).__name__) from exc
     _cache.update({'loaded_at': current, 'series': series})
     return series
+
+
+def daily_rates(series: list[tuple[date, float]], *, until: date, since: date = date(2020, 1, 1)) -> list[tuple[date, float]]:
+    """One rate per calendar day: weekends and holidays keep the last published one."""
+    if not series:
+        return []
+    ordered = sorted(series)
+    days, index, rate = [], 0, ordered[0][1]
+    day = max(since, ordered[0][0])
+    while day <= until:
+        while index < len(ordered) and ordered[index][0] <= day:
+            rate = ordered[index][1]
+            index += 1
+        days.append((day, rate))
+        day += timedelta(days=1)
+    return days
 
 
 def convert_rows(rows: list[dict[str, Any]], series: list[tuple[date, float]], *,

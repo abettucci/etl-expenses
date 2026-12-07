@@ -102,7 +102,10 @@ WITH base AS (
 
   -- CARREFOUR
   SELECT
-    TIMESTAMP(SAFE.PARSE_DATE('%d/%m/%Y', NULLIF(TRIM(FECHA), ''))) as fecha,
+    -- Carrefour prints two-digit years (26/11/26); %Y would read them as year 0026.
+    TIMESTAMP(IF(REGEXP_CONTAINS(TRIM(FECHA), r'/[0-9]{2}$'),
+                 SAFE.PARSE_DATE('%d/%m/%y', TRIM(FECHA)),
+                 SAFE.PARSE_DATE('%d/%m/%Y', NULLIF(TRIM(FECHA), '')))) as fecha,
     'dinero en cuenta' AS metodo_pago,
     CAST(NULL AS STRING) as tarjeta,
     CAST(NULL AS STRING) as nro_tarjeta,

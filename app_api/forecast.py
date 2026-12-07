@@ -395,3 +395,63 @@ def build_monthly_forecast(
         "categories": category_forecast[:8],
         "recurring": recurring[:8],
     }
+
+
+DETAIL_LIMIT = 5000
+
+
+def expense_detail_query(*, project_id: str, dataset: str, gastos_view: str, mapping_table: str, use_mapping: bool) -> str:
+    """Every expense of a period, with the same rules as the totals (so they add up)."""
+    gastos_fqn, expense_date, merchant, category, mapping_join = _shared_expense_parts(
+        project_id, dataset, gastos_view, mapping_table, use_mapping)
+    query = f"""
+    WITH normalized AS (
+      SELECT {expense_date} AS expense_date, {merchant} AS merchant, {category} AS category,
+             UPPER(TRIM(CAST(g.divisa AS STRING))) AS divisa, SAFE_CAST(g.monto_total AS FLOAT64) AS amount,
+             CAST(g.extraido_de AS STRING) AS source, CAST(g.metodo_pago AS STRING) AS method,
+             CAST(g.producto AS STRING) AS product, CAST(g.detalles AS STRING) AS detail
+      FROM {gastos_fqn} AS g
+      {mapping_join}
+    )
+    SELECT expense_date, merchant, category, divisa, amount, source, method, product, detail
+    FROM normalized
+    WHERE expense_date BETWEEN @start_date AND @end_date
+      AND divisa IN ('ARS', 'USD') AND amount > 0
+      AND category <> '{OWN_TRANSFER_CATEGORY}'
+    ORDER BY expense_date DESC, amount DESC
+    LIMIT {DETAIL_LIMIT}
+    """
+    assert_read_only_query(query)
+    return query
+
+
+_MP_METHODS = {
+    'available_money': 'dinero en cuenta', 'credit_card': 'tarjeta de crédito', 'tarjeta de crédito': 'tarjeta de crédito',
+    'debit_card': 'tarjeta de débito', 'tarjeta de débito': 'tarjeta de débito',
+    'bank_transfer': 'transferencia', 'transferencia bancaria': 'transferencia',
+}
+_SOURCE_NAMES = {
+    'bank_payments': 'Tarjeta de crédito Santander', 'bank_transfers': 'Transferencias Santander',
+    'mp_transfer_data': 'Transferencias de Mercado Pago', 'carrefour_data': 'Tickets Carrefour',
+    'supermarket_receipts': 'Tickets de súper (fotos)', 'manual_expenses': 'Carga manual',
+}
+
+
+def source_label(source: str | None, method: str | None) -> str:
+    """Where an expense came from, in words. Mercado Pago is split by how it was paid."""
+    if source == 'mp_data':
+        return f"Mercado Pago · {_MP_METHODS.get(str(method or '').strip().lower(), 'otros')}"
+    return _SOURCE_NAMES.get(str(source or ''), str(source or 'Sin fuente'))
+
+
+def breakdown_by_source(rows: list[dict]) -> list[dict]:
+    """rows have source_label and amount_ars."""
+    totals: dict[str, list] = {}
+    for row in rows:
+        entry = totals.setdefault(row['source_label'], [0.0, 0])
+        entry[0] += row['amount_ars']
+        entry[1] += 1
+    whole = sum(amount for amount, _ in totals.values())
+    return [{'label': label, 'amount_ars': round(amount, 2), 'count': count,
+             'share': round(amount / whole, 4) if whole else 0.0}
+            for label, (amount, count) in sorted(totals.items(), key=lambda item: item[1][0], reverse=True)]

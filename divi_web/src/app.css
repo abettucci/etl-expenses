@@ -315,3 +315,18 @@ label.mapping-search{flex-direction:row;align-items:center}
 .period-presets{display:flex;flex-wrap:wrap;gap:6px}
 .insight-chart .bar.dim{fill:color-mix(in srgb,var(--accent) 32%,transparent)}
 [aria-busy=true]>.insight-kpis,[aria-busy=true]>.insight-card{opacity:.55}
+.source-rows{display:flex;flex-direction:column}
+.source-row{display:grid;grid-template-columns:minmax(180px,260px) 1fr 44px minmax(100px,auto);gap:12px;align-items:center;width:100%;padding:9px 6px;border-bottom:1px solid var(--line);text-align:left}
+.source-row:last-child{border-bottom:0}
+.source-row:hover{background:var(--sunken)}
+.source-row>span{display:flex;flex-direction:column;font-weight:500}
+.source-row i{display:block;height:6px;border-radius:99px;background:var(--sunken);overflow:hidden}
+.source-row em{display:block;height:100%;background:var(--accent)}
+.source-row b{font-size:12px;font-weight:500;color:var(--muted);text-align:right}
+.source-row strong{text-align:right}
+.insight-table tbody tr.clickable{cursor:pointer}
+.detail-table{max-height:55vh;overflow:auto}
+.detail-table thead th{position:sticky;top:0}
+.detail-table td small,.detail-merchant small{display:block}
+.detail-merchant{white-space:normal;min-width:160px}
+@media(max-width:640px){.source-row{grid-template-columns:1fr auto}.source-row i,.source-row b{display:none}}

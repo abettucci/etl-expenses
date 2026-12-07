@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { currentMonth, periodTitle, shiftMonth, type Period } from './period'
 import { PeriodPicker } from './period-picker'
+import { DetailModal, isDetail, SourceBreakdown, type Detail, type DetailFilter } from './expense-detail'
 import { ExportMenu } from './export-menu'
 import { FinancialComparisons, FxNote } from './financial-comparisons'
 
@@ -90,6 +91,17 @@ export function FinancialInsights({ authenticated, api, onLogin, onConnections }
   const [loading, setLoading] = useState(false)
   const request = useRef(0)
   const query = `from=${period.from}&to=${period.to}`
+  const [detail, setDetail] = useState<Detail | null>(null)
+  const [detailError, setDetailError] = useState('')
+  const [filter, setFilter] = useState<DetailFilter | null>(null)
+  useEffect(() => {
+    let active = true
+    setDetail(null); setDetailError(''); setFilter(null)
+    if (!authenticated) return
+    void api(`/v1/finance/expenses/detail?${query}`).then(result => { if (!active) return; if (!isDetail(result)) throw new Error('El detalle no es válido.'); setDetail(result) })
+      .catch(error => { if (active) setDetailError(error instanceof Error ? error.message : 'No pudimos traer el detalle.') })
+    return () => { active = false }
+  }, [authenticated, query]) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function load() {
     const id = ++request.current
@@ -130,11 +142,14 @@ export function FinancialInsights({ authenticated, api, onLogin, onConnections }
     {!report.has_history || !latest ? <section className="insight-card"><h2>Sin gastos en {periodTitle(period)}</h2>
       <p>Elegí otro período. Mes en curso: {cash(now.spent)} en {now.days_elapsed} días.</p></section> : <>
       <div className="insight-kpis">
-        <article className="insight-card"><span>{title}{latest.partial ? ' (incompleto)' : ''}</span><strong>{cash(latest.total)}</strong>{latest.previous_month && <Delta amount={latest.change_abs} percent={latest.change_pct} />}<small>{compared}</small></article>
+        <article className="insight-card"><span>{title}{latest.partial ? ' (incompleto)' : ''}</span><strong>{cash(latest.total)}</strong>{latest.previous_month && <Delta amount={latest.change_abs} percent={latest.change_pct} />}<small>{compared}</small><button type="button" className="text-link" disabled={!detail} onClick={() => setFilter({ title: 'Todos los gastos' })}>Ver detalle</button></article>
         <article className="insight-card"><span>Contra tu promedio</span><strong>{pct(latest.vs_baseline_pct)}</strong><small>{several ? `Los 3 meses anteriores, llevados a ${latest.months} meses` : 'Promedio de los 3 meses anteriores'}: {cash(latest.baseline_total)}</small></article>
         <article className="insight-card"><span>Mes en curso</span><strong>{cash(now.spent)}</strong><small>{now.days_elapsed} de {now.days_in_month} días · proyección {cash(now.projected)}{now.vs_latest_closed_pct === null ? '' : ` (${pct(now.vs_latest_closed_pct)})`}</small></article>
         <article className="insight-card"><span>Categoría principal</span><strong>{top ? top.name : '—'}</strong><small>{top ? `${(top.share * 100).toLocaleString('es-AR', { maximumFractionDigits: 0 })}% de los gastos del período` : ''}</small></article>
       </div>
+
+      {detail ? <SourceBreakdown detail={detail} onOpen={setFilter} />
+        : <section className="insight-card"><h2>De dónde sale el total</h2><p className="insight-empty" role="status">{detailError || 'Cargando el detalle…'}</p></section>}
 
       <section className="insight-card"><h2>Qué cambió</h2>
         {report.insights.length === 0 ? <p className="insight-empty">Sin variaciones relevantes respecto del período anterior.</p>
@@ -146,10 +161,11 @@ export function FinancialInsights({ authenticated, api, onLogin, onConnections }
       <section className="insight-card"><h2>Categorías de {title}</h2>
         <ExportMenu key={fileKey} title={`Categorías ${title}`} filename={`categorias-${fileKey}`} columns={CATEGORY_EXPORT_COLUMNS} rows={report.categories} />
         <div className="insight-table-wrap"><table className="insight-table"><caption className="sr-only">Gasto y variación por categoría</caption>
-          <thead><tr><th>Categoría</th><th>{several ? 'Período' : 'Este mes'}</th><th>{several ? 'Período anterior' : 'Mes anterior'}</th><th>Variación</th><th>Contra tu promedio</th><th>Peso</th></tr></thead>
-          <tbody>{report.categories.map(c => <tr key={c.name}><td>{c.name}</td><td>{cash(c.current)}</td><td>{cash(c.previous)}</td>
+          <thead><tr><th>Categoría</th><th>{several ? 'Período' : 'Este mes'}</th><th>{several ? 'Período anterior' : 'Mes anterior'}</th><th>Variación</th><th>Contra tu promedio</th><th>Peso</th><th><span className="sr-only">Detalle</span></th></tr></thead>
+          <tbody>{report.categories.map(c => <tr key={c.name} className="clickable" onDoubleClick={() => detail && setFilter({ title: c.name, category: c.name })}><td>{c.name}</td><td>{cash(c.current)}</td><td>{cash(c.previous)}</td>
             <td><Delta amount={c.change_abs} percent={c.change_pct} /></td><td>{pct(c.vs_baseline_pct)}</td>
-            <td><span className="insight-share"><i style={{ width: `${Math.min(c.share * 100, 100)}%` }} /></span>{(c.share * 100).toLocaleString('es-AR', { maximumFractionDigits: 0 })}%</td></tr>)}</tbody></table></div>
+            <td><span className="insight-share"><i style={{ width: `${Math.min(c.share * 100, 100)}%` }} /></span>{(c.share * 100).toLocaleString('es-AR', { maximumFractionDigits: 0 })}%</td>
+            <td><button type="button" className="text-link" disabled={!detail} onClick={() => setFilter({ title: c.name, category: c.name })}>Detalle</button></td></tr>)}</tbody></table></div>
       </section>
 
       <div className="insight-columns">
@@ -162,6 +178,7 @@ export function FinancialInsights({ authenticated, api, onLogin, onConnections }
         <ul className="insight-trends">{Object.entries(report.category_trend).map(([name, values]) => <li key={name}><span>{name}</span><Sparkline values={values} /><strong>{cash(values[values.length - 1] ?? 0)}</strong></li>)}</ul>
       </section>}
     </>}
+    {detail && filter && <DetailModal detail={detail} filter={filter} period={periodTitle({ from: detail.from, to: detail.to })} close={() => setFilter(null)} />}
     <FinancialComparisons api={api} period={period} />
     <FxNote fx={report.fx} />
   </section>

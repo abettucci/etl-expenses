@@ -352,13 +352,13 @@ TABLE_METADATA = {
             "IMPORTANTE: esta tabla NO tiene columna COMERCIO/COMERCIO. TODAS las filas son de Carrefour - NO filtrar por comercio en esta tabla",
             "Para sumar el gasto total: usar SUM(monto_total) (suma por producto). NO usar SUM(total_ticket_bruto) porque está repetido en cada producto del ticket y daría double-counting",
             "Para contar tickets distintos: COUNT(DISTINCT nro_ticket)",
-            "El campo fecha es STRING en formato dd/mm/yyyy. SIEMPRE convertir con PARSE_DATE('%d/%m/%Y', fecha). NO usar SAFE_CAST(fecha AS DATE) - falla con este formato",
+            "El campo fecha es STRING en formato dd/mm/yy (año de dos dígitos). SIEMPRE convertir con PARSE_DATE('%d/%m/%y', fecha). NO usar SAFE_CAST(fecha AS DATE) - falla con este formato",
         ],
         "columns": {
             "fecha": {
                 "type": "STRING",
-                "format": "dd/mm/yyyy",
-                "description": "Fecha de la compra. Convertir con PARSE_DATE('%d/%m/%Y', fecha)",
+                "format": "dd/mm/yy (año de dos dígitos)",
+                "description": "Fecha de la compra. Convertir con PARSE_DATE('%d/%m/%y', fecha)",
                 "example": "14/05/2026"
             },
             "nro_ticket": {
@@ -570,7 +570,7 @@ SQL_EXAMPLES = """
     SQL:
     SELECT ROUND(SUM(monto_total), 2) AS total_gasto, COUNT(DISTINCT nro_ticket) AS tickets
     FROM `{project}.{dataset}.carrefour_data`
-    WHERE PARSE_DATE('%d/%m/%Y', fecha) >= DATE_TRUNC(CURRENT_DATE(), MONTH)
+    WHERE PARSE_DATE('%d/%m/%y', fecha) >= DATE_TRUNC(CURRENT_DATE(), MONTH)
 """
 
 # --- Clientes AWS/GCP ---
@@ -2700,7 +2700,7 @@ FILTRADO POR COMERCIO (MUY IMPORTANTE):
    Valores válidos de flow: 'bank_payments', 'bank_transfers', 'mp_data', 'mp_transfer_data', 'carrefour_data', 'supermarket_receipts'
    NUNCA uses flow = 'bank' ni flow = 'mp'. NUNCA uses m.match_value ni REGEXP_REPLACE. Ver ejemplos 4 y 5.
 9. EXCEPCIÓN: si el comercio es "Carrefour" o "supermercado Carrefour", usar la tabla carrefour_data directamente (NO hace falta JOIN ni filtro por comercio porque toda la tabla es Carrefour). Ver ejemplo 6.
-10. carrefour_data NO tiene columna COMERCIO. Para sumar gasto usar SUM(monto_total). El campo fecha es dd/mm/yyyy → usar PARSE_DATE('%d/%m/%Y', fecha), NUNCA SAFE_CAST(fecha AS DATE).
+10. carrefour_data NO tiene columna COMERCIO. Para sumar gasto usar SUM(monto_total). El campo fecha es dd/mm/yy (año de dos dígitos) → usar PARSE_DATE('%d/%m/%y', fecha), NUNCA SAFE_CAST(fecha AS DATE).
 
 11. Devuelve SOLO el SQL, sin explicaciones ni markdown"""
 
@@ -2776,7 +2776,7 @@ def generate_sql_with_openai(question: str, bq_client) -> str:
             3. Las tablas deben referenciarse como: `{GCP_PROJECT_ID}.{BQ_DATASET_PROD}.nombre_tabla`
             4. Si la pregunta es sobre gastos del banco/santander, usa la tabla bank_payments.
             5. Si la pregunta es sobre transacciones/pagos a través de mercado pago, usa la tabla mp_data.
-            6. Si la pregunta es sobre gastos del supermercado/carrefour, usa la tabla carrefour_data (esta tabla NO tiene columna COMERCIO; toda la tabla es Carrefour; el campo fecha es dd/mm/yyyy, usar PARSE_DATE('%d/%m/%Y', fecha)).
+            6. Si la pregunta es sobre gastos del supermercado/carrefour, usa la tabla carrefour_data (esta tabla NO tiene columna COMERCIO; toda la tabla es Carrefour; el campo fecha es dd/mm/yyyy, usar PARSE_DATE('%d/%m/%y', fecha)).
             6b. Los gastos manuales se encuentran en manual_expenses: usar expense_date, amount y merchant.
             7. Para información de productos, usa dim_producto y haz JOIN con carrefour_data si es necesario.
             7b. Cuando el usuario filtre por un comercio específico (NO Carrefour) - ej: Cabify, Rappi, McDonalds - hacer JOIN bank_payments con dim_comercio_mapping ON m.flow = 'bank_payments' AND UPPER(b.COMERCIO) LIKE CONCAT('%', UPPER(m.comercio_raw), '%'), y filtrar por UPPER(m.comercio_depurado) = UPPER('X'). Valores válidos de flow: 'bank_payments', 'bank_transfers', 'mp_data', 'mp_transfer_data', 'carrefour_data', 'supermarket_receipts'. NUNCA usar flow = 'bank' ni m.match_value ni REGEXP_REPLACE. NUNCA usar WHERE COMERCIO = 'X' directo.
@@ -3027,13 +3027,13 @@ WITH ultimos AS (
   UNION ALL
 
   SELECT
-    PARSE_DATE('%d/%m/%Y', fecha) AS fecha,
+    PARSE_DATE('%d/%m/%y', fecha) AS fecha,
     'Carrefour' AS comercio,
     ROUND(SUM(monto_total), 2) AS monto,
     'ARS' AS divisa,
     'carrefour_data' AS extraido_de
   FROM {bq_fqn("carrefour_data")}
-  WHERE PARSE_DATE('%d/%m/%Y', fecha) IS NOT NULL
+  WHERE PARSE_DATE('%d/%m/%y', fecha) IS NOT NULL
   GROUP BY fecha, nro_ticket
 
   UNION ALL
@@ -3080,7 +3080,7 @@ SELECT 'Carrefour (detalle productos)' AS fuente,
   ROUND(SUM(monto_total), 2) AS total_ars,
   COUNT(DISTINCT nro_ticket) AS movimientos
 FROM {bq_fqn("carrefour_data")}
-WHERE PARSE_DATE('%d/%m/%Y', fecha) >= DATE_TRUNC(CURRENT_DATE(), MONTH)
+WHERE PARSE_DATE('%d/%m/%y', fecha) >= DATE_TRUNC(CURRENT_DATE(), MONTH)
 UNION ALL
 SELECT 'Manual (voz)' AS fuente,
   ROUND(SUM(CAST(amount AS FLOAT64)), 2) AS total_ars,
@@ -3104,7 +3104,7 @@ SELECT
   COUNT(DISTINCT nro_ticket) AS tickets_distintos,
   ROUND(SUM(monto_total), 2) AS total_mes_ars
 FROM {bq_fqn("carrefour_data")}
-WHERE PARSE_DATE('%d/%m/%Y', fecha) >= DATE_TRUNC(CURRENT_DATE(), MONTH)
+WHERE PARSE_DATE('%d/%m/%y', fecha) >= DATE_TRUNC(CURRENT_DATE(), MONTH)
 """
 
 QUICK_SQL = {

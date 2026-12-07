@@ -72,11 +72,13 @@ const sources = {
   categories: CATEGORIES.map(([name], i) => ({ name, rows: 900 - i * 90 })),
 }
 
-const txColumns = ['fecha', 'comercio', 'categoria', 'producto', 'tipo_movimiento', 'monto_total', 'divisa', 'extraido_de', 'metodo_pago']
+const txColumns = ['fecha', 'comercio', 'categoria', 'producto', 'tipo_movimiento', 'monto_total', 'divisa', 'monto_en_pesos', 'extraido_de', 'metodo_pago']
 const txRows = Array.from({ length: 50 }, (_, i) => {
   const [comercio, categoria] = [['Coto', 'Supermercado'], ['Edenor', 'Hogar y servicios'], ['Rappi', 'Comida y salidas'], ['YPF', 'Transporte'], ['Farmacity', 'Salud'], ['Netflix', 'Suscripciones']][i % 6]
   return { fecha: `2026-1${i < 20 ? 2 : 1}-${String(i < 20 ? 5 - Math.floor(i / 4) : 30 - (i - 20)).padStart(2, '0')}T${String(9 + i % 12).padStart(2, '0')}:20:00`, comercio, categoria, producto: i % 3 ? '' : 'Compra', tipo_movimiento: i % 7 === 3 ? 'ingreso' : 'gasto', monto_total: (i % 7 === 3 ? -1 : 1) * (4200 + (i * 7919) % 61000), divisa: 'ARS', extraido_de: i % 2 ? 'mp_data' : 'bank_payments', metodo_pago: i % 2 ? 'Mercado Pago' : 'Crédito' }
 })
+
+txRows.forEach((row, i) => { if (i % 9 === 4) { row.divisa = 'USD'; row.monto_total = Math.sign(row.monto_total) * (12 + i) } row.monto_en_pesos = row.divisa === 'USD' ? row.monto_total * 1450 : row.monto_total })
 
 const catalog = {
   project: 'proyecto-demo', dataset: 'PRD',
@@ -142,6 +144,13 @@ export function handle(path, method, query) {
     return { ...insights, latest: { ...insights.latest, from, month: to, months: count, total: insights.latest.total * count } }
   }
   if (route === 'GET /v1/finance/comparisons') return comparisons
+  if (route === 'GET /v1/finance/expenses/detail') {
+    const month = query?.get('to') || '2026-11'
+    const rows = CATEGORIES.flatMap(([category, amount], i) => [0.55, 0.3, 0.15].map((part, j) => ({ date: `${month}-${String(26 - i - j * 3).padStart(2, '0')}`, merchant: ['Coto', 'Edenor', 'Rappi', 'YPF', 'Farmacity', 'Netflix', 'Zara', 'Kiosco'][i], category, currency: 'ARS', amount: Math.round(amount * part), amount_ars: Math.round(amount * part), source_label: ['Tarjeta de crédito Santander', 'Mercado Pago · dinero en cuenta', 'Transferencias Santander'][j], note: '' })))
+    const total = rows.reduce((a, r) => a + r.amount_ars, 0)
+    const sources = [...new Set(rows.map(r => r.source_label))].map(label => { const mine = rows.filter(r => r.source_label === label); const amount = mine.reduce((a, r) => a + r.amount_ars, 0); return { label, amount_ars: amount, count: mine.length, share: amount / total } }).sort((a, b) => b.amount_ars - a.amount_ars)
+    return { from: query?.get('from') || month, to: month, rows, sources, total_ars: total, truncated: false }
+  }
   if (route === 'GET /v1/finance/forecast') return forecast
   if (route === 'GET /v1/finance/data/sources') return sources
   if (route === 'GET /v1/finance/data/files') return { batches: { summary: { n: 128, first_at: '2024-03-02T10:00:00', last_at: '2026-12-04T21:14:00' }, items: [{ ref: 'lote-0128', ingested_at: '2026-12-04 21:14' }] }, receipts: [{ ref: 't-91', detail: 'Carrefour', amount: 48200, method: 'Débito', ingested_at: '2026-12-02 18:03' }], gmail: [{ ref: 'm-44', detail: 'Aviso de compra', amount: 12900, ingested_at: '2026-12-04 09:11' }], errors: [] }
