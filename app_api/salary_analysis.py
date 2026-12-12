@@ -7,6 +7,9 @@ as numbers rounded to one decimal.
 Changes are measured between consecutive payslips. When months are missing in
 between, the change covers the whole span and the inflation of every month in
 the span is compounded. A raise is a gross change above RAISE_THRESHOLD_PCT.
+
+Each raise after the first one is also compared with the inflation piled up since
+the previous raise, which is what that raise had to make up for.
 """
 from __future__ import annotations
 
@@ -54,6 +57,7 @@ def analyze(payslips: list[dict[str, Any]], inflation: dict[str, float], *, year
         ({'period': p['period'], 'gross': float(p['gross']), 'net': float(p['net'])} for p in payslips if p.get('period') and p.get('kind') != 'extra'),
         key=lambda s: s['period'])
     steps: list[dict[str, Any]] = []
+    last_raise: dict[str, Any] | None = None  # payslip of the latest raise seen so far
     for previous, current in zip(slips, slips[1:]):
         inflation_pct = inflation_between(previous['period'], current['period'], inflation)
         gross_pct = _pct(current['gross'], previous['gross'])
@@ -68,7 +72,16 @@ def analyze(payslips: list[dict[str, Any]], inflation: dict[str, float], *, year
             'inflation_pct': inflation_pct, 'real_change_pct': real_pct,
             'beat_inflation': None if real_pct is None else real_pct > 0,
             'raise': gross_pct is not None and gross_pct > RAISE_THRESHOLD_PCT,
+            'previous_raise': None, 'inflation_since_raise_pct': None, 'real_since_raise_pct': None,
         })
+        if not steps[-1]['raise']:
+            continue
+        if last_raise:
+            piled = inflation_between(last_raise['period'], current['period'], inflation)
+            if piled is not None:
+                steps[-1].update(previous_raise=last_raise['period'], inflation_since_raise_pct=piled,
+                                 real_since_raise_pct=round((current['gross'] / last_raise['gross'] / (1 + piled / 100) - 1) * 100, 1))
+        last_raise = current
 
     raises = [s for s in steps if s['raise']]
     largest = max(raises, key=lambda s: s['gross_change_pct']) if raises else None
