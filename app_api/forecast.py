@@ -112,12 +112,12 @@ def _shared_expense_parts(project_id: str, dataset: str, gastos_view: str, mappi
       )
     """
     merchant = (
-        "COALESCE(NULLIF(TRIM(m.comercio_depurado), ''), NULLIF(TRIM(CAST(g.comercio AS STRING)), ''), 'Sin comercio')"
+        "COALESCE(NULLIF(TRIM(g.comercio_manual), ''), NULLIF(TRIM(m.comercio_depurado), ''), NULLIF(TRIM(CAST(g.comercio AS STRING)), ''), 'Sin comercio')"
         if use_mapping
         else "COALESCE(NULLIF(TRIM(CAST(g.comercio AS STRING)), ''), 'Sin comercio')"
     )
     category = (
-        "COALESCE(NULLIF(TRIM(m.categoria), ''), NULLIF(TRIM(CAST(g.categoria AS STRING)), ''), 'Sin categorizar')"
+        "COALESCE(NULLIF(TRIM(g.categoria_manual), ''), NULLIF(TRIM(m.categoria), ''), NULLIF(TRIM(CAST(g.categoria AS STRING)), ''), 'Sin categorizar')"
         if use_mapping
         else "COALESCE(NULLIF(TRIM(CAST(g.categoria AS STRING)), ''), 'Sin categorizar')"
     )

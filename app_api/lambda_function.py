@@ -45,6 +45,7 @@ import inflation as inflation_rates
 import payslip
 import income_entries
 import balanz
+import corrections
 from forecast import payment_methods_query
 from forecast import DETAIL_LIMIT, breakdown_by_source, expense_detail_query, source_label
 from merchant_mappings import (
@@ -624,6 +625,41 @@ def finance_expense_detail(identity: dict[str, str], params: dict[str, Any] | No
     return {"from": period[0].strftime("%Y-%m"), "to": period[1].strftime("%Y-%m"), "rows": rows,
             "sources": breakdown_by_source(rows), "total_ars": round(sum(r["amount_ars"] for r in rows), 2),
             "truncated": len(raw) >= DETAIL_LIMIT}
+
+
+def corrections_search(identity: dict[str, str], params: dict[str, Any]) -> dict[str, Any]:
+    def build(client, bigquery):
+        filters = corrections.parse_search(params)
+        mapping_schema = {field.name.lower() for field in client.get_table(
+            f"{FORECAST_GCP_PROJECT_ID}.{FORECAST_BQ_DATASET}.{FORECAST_MAPPING_TABLE}").schema}
+        sql, query_params = corrections.search_query(
+            project=FORECAST_GCP_PROJECT_ID, dataset=FORECAST_BQ_DATASET, view=FORECAST_GASTOS_VIEW,
+            mapping_table=FORECAST_MAPPING_TABLE, filters=filters,
+            use_mapping={"flow", "comercio_raw", "comercio_depurado", "categoria", "activo"}.issubset(mapping_schema))
+        rows = _run_bigquery(client, bigquery, sql, query_params)
+        return {"rows": [{"source": r["source"], "key": r["transaction_key"],
+                          "date": r["day"].isoformat() if isinstance(r["day"], date) else str(r["day"] or "")[:10],
+                          "merchant": r["merchant"], "raw_merchant": r["raw_merchant"], "category": r["category"],
+                          "product": r["product"] or "", "note": r["note"] or "", "amount": float(r["amount"] or 0),
+                          "currency": r["currency"], "type": r["kind"], "corrected": bool(r["corrected"])} for r in rows],
+                "total": int(rows[0]["total"]) if rows else 0, "offset": filters["offset"], "page": corrections.PAGE}
+    return _data_call(identity, "corrections", build)
+
+
+def corrections_save(identity: dict[str, str], payload: Any, *, revert: bool = False) -> dict[str, Any]:
+    def build(client, bigquery):
+        items = corrections.parse_items(payload)
+        params = [("sources", "ARRAY<STRING>", [s for s, _ in items]), ("keys", "ARRAY<STRING>", [k for _, k in items])]
+        if revert:
+            sql = corrections.revert_query(FORECAST_GCP_PROJECT_ID, FORECAST_BQ_DATASET)
+        else:
+            changes = corrections.parse_changes(payload)
+            params += [(name, "STRING", value) for name, value in changes.items()]
+            sql = corrections.save_query(FORECAST_GCP_PROJECT_ID, FORECAST_BQ_DATASET)
+        _run_bigquery(client, bigquery, sql, params)
+        put_audit(identity["user_id"], "finance.corrections.reverted" if revert else "finance.corrections.saved", str(len(items)))
+        return {"updated": len(items)}
+    return _data_call(identity, "corrections_save", build)
 
 
 def finance_comparisons(identity: dict[str, str], params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -2313,6 +2349,12 @@ def route(event: dict[str, Any]) -> dict[str, Any]:
         return response(201, investments_import(identity, payload))
     if path == "/v1/finance/expenses/detail" and method == "GET":
         return response(200, finance_expense_detail(identity, event.get("queryStringParameters") or {}))
+    if path == "/v1/finance/corrections" and method == "GET":
+        return response(200, corrections_search(identity, event.get("queryStringParameters") or {}))
+    if path == "/v1/finance/corrections" and method == "POST":
+        return response(200, corrections_save(identity, payload))
+    if path == "/v1/finance/corrections/revert" and method == "POST":
+        return response(200, corrections_save(identity, payload, revert=True))
     if path == "/v1/finance/comparisons" and method == "GET":
         return response(200, finance_comparisons(identity, event.get("queryStringParameters") or {}))
     if path == "/v1/finance/insights" and method == "GET":

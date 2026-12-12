@@ -18,6 +18,7 @@ class PeriodRouteTests(unittest.TestCase):
     def setUpClass(cls):
         Base.setUpClass()
         cls.api = Base.api
+        cls.owner_check = staticmethod(Base.api._owner_bigquery)
 
     def setUp(self):
         self.table = FakeTable()
@@ -59,6 +60,23 @@ class PeriodRouteTests(unittest.TestCase):
             status, body = self.call('/v1/finance/expenses/detail', {'from': '2026-01', 'to': '2026-01'})
         self.assertEqual(status, 200, body)
         self.assertEqual((body['total_ars'], body['sources'][0]['label'], body['rows'][0]['note']), (10.0, 'Mercado Pago · dinero en cuenta', 'nota'))
+
+    def test_correction_routes_search_save_and_revert(self):
+        row = {'source': 'mp_data', 'transaction_key': 'k', 'day': date(2026, 1, 5), 'merchant': 'a', 'raw_merchant': 'a', 'category': 'b',
+               'product': None, 'note': None, 'amount': 10.0, 'currency': 'ARS', 'kind': 'gasto', 'corrected': False, 'total': 1}
+        with patch.object(self.api, '_run_bigquery', return_value=[row]) as run:
+            status, body = self.call('/v1/finance/corrections', {'q': 'a'})
+            self.assertEqual((status, body['rows'][0]['key'], body['total']), (200, 'k', 1), body)
+            payload = {'items': [{'source': 'mp_data', 'key': 'k'}], 'changes': {'category': 'Comida'}}
+            for path in ('/v1/finance/corrections', '/v1/finance/corrections/revert'):
+                result = self.api.lambda_handler({'rawPath': path, 'body': json.dumps(payload),
+                    'requestContext': {'http': {'method': 'POST'}, 'authorizer': {'jwt': {'claims': {'sub': 'owner'}}}}}, None)
+                self.assertEqual(result['statusCode'], 200, result['body'])
+            self.assertIn(('category', 'STRING', 'Comida'), run.call_args_list[1].args[3])
+        with patch.object(self.api, '_owner_bigquery', self.owner_check):
+            other = self.api.lambda_handler({'rawPath': '/v1/finance/corrections', 'body': json.dumps(payload),
+                'requestContext': {'http': {'method': 'POST'}, 'authorizer': {'jwt': {'claims': {'sub': 'otra'}}}}}, None)
+        self.assertEqual(other['statusCode'], 403)
 
     def test_invalid_periods_are_refused(self):
         for params in [{'from': '2026-02', 'to': '2026-01'}, {'from': 'x', 'to': '2026-01'}, {'from': '2026-01'},
