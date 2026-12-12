@@ -657,6 +657,14 @@ def corrections_save(identity: dict[str, str], payload: Any, *, revert: bool = F
             params += [(name, "STRING", value) for name, value in changes.items()]
             sql = corrections.save_query(FORECAST_GCP_PROJECT_ID, FORECAST_BQ_DATASET)
         _run_bigquery(client, bigquery, sql, params)
+        if not revert:
+            # A name typed for the first time stays available for the next correction.
+            for kind, field in (("merchant", "merchant"), ("category", "category")):
+                if changes[field]:
+                    try:
+                        _saved_name_add(identity["user_id"], kind, changes[field])
+                    except Exception as exc:
+                        print(f"catalog_write_failed: {type(exc).__name__}")
         put_audit(identity["user_id"], "finance.corrections.reverted" if revert else "finance.corrections.saved", str(len(items)))
         return {"updated": len(items)}
     return _data_call(identity, "corrections_save", build)
@@ -1307,7 +1315,8 @@ def merchant_mapping_options(identity: dict[str, str]) -> dict[str, Any]:
             bigquery.ScalarQueryParameter("limit", "INT64", 2500),
         ]),
     ).result()]
-    categories = sorted({str(row.get("categoria") or "").strip() for row in rows if row.get("categoria")})
+    custom = _saved_names(identity["user_id"])
+    categories = sorted({str(row.get("categoria") or "").strip() for row in rows if row.get("categoria")} | set(custom["category"]))
     subcategories: dict[str, set[str]] = {}
     for row in rows:
         category = str(row.get("categoria") or "").strip()
@@ -1316,12 +1325,50 @@ def merchant_mapping_options(identity: dict[str, str]) -> dict[str, Any]:
             subcategories.setdefault(category, set()).add(subcategory)
     return {
         "mappings": rows,
-        "merchants": sorted({str(row.get("comercio_depurado") or "").strip() for row in rows if row.get("comercio_depurado")}),
+        "merchants": sorted({str(row.get("comercio_depurado") or "").strip() for row in rows if row.get("comercio_depurado")} | set(custom["merchant"])),
         "categories": categories,
+        "custom": {"merchants": custom["merchant"], "categories": custom["category"]},
         "subcategories": {key: sorted(values) for key, values in subcategories.items()},
         "flows": [{"value": value, "label": FLOW_LABELS[value]} for value in sorted(SUPPORTED_FLOWS)],
         "places_enabled": bool(MERCHANT_PLACES_ENABLED and GOOGLE_PLACES_API_KEY),
     }
+
+
+def _saved_names(user_id: str) -> dict[str, list[str]]:
+    """Names created by hand. The rules keep working if they cannot be read."""
+    names: dict[str, list[str]] = {kind: [] for kind in corrections.CATALOG_KINDS}
+    try:
+        items = table.query(KeyConditionExpression=Key("pk").eq(f"USER#{user_id}") & Key("sk").begins_with("CATALOG#")).get("Items", [])
+    except Exception as exc:
+        print(f"catalog_read_failed: {type(exc).__name__}")
+        return names
+    for item in items:
+        if item.get("kind") in names:
+            names[item["kind"]].append(str(item.get("name") or ""))
+    return {kind: sorted(values, key=str.casefold) for kind, values in names.items()}
+
+
+def _saved_name_add(user_id: str, kind: str, name: str) -> None:
+    table.put_item(Item={"pk": f"USER#{user_id}", "sk": corrections.catalog_key(kind, name), "kind": kind, "name": name, "created_at": now()})
+
+
+def catalog_save(identity: dict[str, str], payload: Any, *, remove: bool = False) -> dict[str, Any]:
+    _merchant_mapping_client(identity)  # Same owner-only access as the merchant rules.
+    try:
+        kind, name = corrections.parse_catalog_entry(payload)
+    except ValueError as exc:
+        raise ApiError(400, str(exc)) from None
+    try:
+        if remove:
+            table.delete_item(Key={"pk": f"USER#{identity['user_id']}", "sk": corrections.catalog_key(kind, name)})
+        else:
+            _saved_name_add(identity["user_id"], kind, name)
+    except Exception as exc:
+        print(f"catalog_write_failed: {type(exc).__name__}")
+        raise ApiError(503, "No pudimos guardar ahora") from None
+    put_audit(identity["user_id"], "finance.catalog.removed" if remove else "finance.catalog.added", kind)
+    custom = _saved_names(identity["user_id"])
+    return {"custom": {"merchants": custom["merchant"], "categories": custom["category"]}}
 
 
 def merchant_mapping_candidates(identity: dict[str, str], limit: int = 40) -> list[dict[str, Any]]:
@@ -2367,6 +2414,10 @@ def route(event: dict[str, Any]) -> dict[str, Any]:
         return response(200, corrections_save(identity, payload))
     if path == "/v1/finance/corrections/revert" and method == "POST":
         return response(200, corrections_save(identity, payload, revert=True))
+    if path == "/v1/finance/catalog" and method == "POST":
+        return response(201, catalog_save(identity, payload))
+    if path == "/v1/finance/catalog/delete" and method == "POST":
+        return response(200, catalog_save(identity, payload, remove=True))
     if path == "/v1/finance/comparisons" and method == "GET":
         return response(200, finance_comparisons(identity, event.get("queryStringParameters") or {}))
     if path == "/v1/finance/insights" and method == "GET":

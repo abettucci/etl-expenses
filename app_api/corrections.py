@@ -115,6 +115,24 @@ def parse_changes(payload: Any) -> dict[str, str | None]:
     return result
 
 
+# Names created by hand, so they can be picked before any movement or rule uses them.
+CATALOG_KINDS = {'category': 60, 'merchant': 120}
+
+
+def catalog_key(kind: str, name: str) -> str:
+    return f'CATALOG#{kind}#{name.casefold()}'
+
+
+def parse_catalog_entry(payload: Any) -> tuple[str, str]:
+    kind = str(payload.get('kind') or '') if isinstance(payload, dict) else ''
+    if kind not in CATALOG_KINDS:
+        raise ValueError('Elegí si es un comercio o una categoría')
+    name = _text(payload.get('name'), CATALOG_KINDS[kind], 'El nombre')
+    if not name:
+        raise ValueError('Escribí un nombre')
+    return kind, name
+
+
 def _table(project: str, dataset: str) -> str:
     return f"`{_safe_identifier(project, 'project', project=True)}.{_safe_identifier(dataset, 'dataset')}.transaction_details`"
 

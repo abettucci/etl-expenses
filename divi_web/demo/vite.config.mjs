@@ -25,11 +25,15 @@ const demo = {
     { tag: 'div', attrs: { style: 'position:fixed;right:10px;bottom:70px;z-index:999;pointer-events:none;padding:3px 10px;border-radius:99px;background:#f5b94a;color:#1b1300;font:600 11px system-ui;white-space:nowrap' }, children: 'Vista local · datos de ejemplo', injectTo: 'body' },
   ],
   configureServer(server) {
-    server.middlewares.use((request, response, next) => {
+    server.middlewares.use(async (request, response, next) => {
       const url = new URL(request.url, 'http://localhost')
       if (url.pathname === '/sw.js') { response.setHeader('content-type', 'text/javascript'); response.end('self.registration.unregister()'); return }
       if (!url.pathname.startsWith('/mock/')) return next()
-      const body = handle(url.pathname.slice('/mock'.length), request.method, url.searchParams)
+      let raw = ''
+      for await (const chunk of request) raw += chunk
+      let sent = {}
+      try { sent = JSON.parse(raw || '{}') } catch { /* uploads are not read */ }
+      const body = handle(url.pathname.slice('/mock'.length), request.method, url.searchParams, sent)
       response.setHeader('content-type', 'application/json')
       if (body === undefined) { response.statusCode = 400; response.end(JSON.stringify({ error: 'La vista local no guarda cambios.' })); return }
       response.end(JSON.stringify(body))

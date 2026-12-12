@@ -79,6 +79,24 @@ class PeriodRouteTests(unittest.TestCase):
                 'requestContext': {'http': {'method': 'POST'}, 'authorizer': {'jwt': {'claims': {'sub': 'otra'}}}}}, None)
         self.assertEqual(other['statusCode'], 403)
 
+    def test_names_created_by_hand_show_up_in_the_options_and_can_be_removed(self):
+        def post(path, payload, user='owner'):
+            result = self.api.lambda_handler({'rawPath': path, 'body': json.dumps(payload),
+                'requestContext': {'http': {'method': 'POST'}, 'authorizer': {'jwt': {'claims': {'sub': user}}}}}, None)
+            return result['statusCode'], json.loads(result['body'])
+        client = Mock()
+        client.query.return_value.result.return_value = []
+        with patch.object(self.api, 'MERCHANT_MAPPING_ENABLED', True), patch.object(self.api, 'MERCHANT_MAPPING_OWNER_SUB', 'owner'), \
+                patch.object(self.api, '_forecast_bigquery_client', return_value=(client, Mock())), \
+                patch.object(self.api, '_merchant_fqn', return_value='t'):
+            self.assertEqual(post('/v1/finance/catalog', {'kind': 'category', 'name': '  Mascotas '})[0], 201)
+            status, options = self.call('/v1/finance/merchant-mapping/options')
+            self.assertEqual((status, options['categories'], options['custom']['categories']), (200, ['Mascotas'], ['Mascotas']), options)
+            self.assertEqual(post('/v1/finance/catalog', {'kind': 'otro', 'name': 'x'})[0], 400)
+            self.assertEqual(post('/v1/finance/catalog', {'kind': 'category', 'name': 'x'}, 'otra')[0], 403)
+            status, after = post('/v1/finance/catalog/delete', {'kind': 'category', 'name': 'mascotas'})
+            self.assertEqual((status, after['custom']['categories']), (200, []))
+
     def test_invalid_periods_are_refused(self):
         for params in [{'from': '2026-02', 'to': '2026-01'}, {'from': 'x', 'to': '2026-01'}, {'from': '2026-01'},
                        {'from': '2099-01', 'to': '2099-01'}, {'from': '2020-01', 'to': '2026-01'}]:
