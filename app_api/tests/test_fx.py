@@ -104,5 +104,14 @@ class CacheTests(unittest.TestCase):
                 fx.official_series(now=5.0)
 
 
+class MonthlyRateTests(unittest.TestCase):
+    def test_each_month_takes_its_last_quote_and_the_current_one_the_latest(self):
+        payload = [{'casa': 'contadoconliqui', 'fecha': day, 'venta': venta}
+                   for day, venta in (('2025-12-30', 1000), ('2026-01-30', 1100), ('2026-02-05', 1200), ('2026-02-20', 1300))]
+        series = {'ccl': fx.parse_house(payload, 'contadoconliqui')}
+        rates = fx.monthly_rates(series, {'2025-12', '2026-01', '2026-02'}, today=date(2026, 2, 10))['ccl']
+        self.assertEqual({k: v['rate'] for k, v in rates.items()}, {'2025-12': 1000, '2026-01': 1100, '2026-02': 1200})
+
+
 if __name__ == '__main__':
     unittest.main()

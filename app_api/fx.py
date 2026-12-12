@@ -22,7 +22,11 @@ OFFICIAL_HOUSE = 'oficial'
 CACHE_SECONDS = 6 * 60 * 60
 TIMEOUT_SECONDS = 8
 
+# Dollar quotes a salary can be shown in, by the house name the source uses.
+HOUSES = {'oficial': OFFICIAL_HOUSE, 'blue': 'blue', 'ccl': 'contadoconliqui'}
+
 _cache: dict[str, Any] = {'loaded_at': 0.0, 'series': None}
+_houses_cache: dict[str, Any] = {'loaded_at': 0.0, 'series': None}
 
 
 class FxError(RuntimeError):
@@ -31,11 +35,15 @@ class FxError(RuntimeError):
 
 def parse_official(payload: Any) -> list[tuple[date, float]]:
     """Official quotes as (date, venta), sorted by date, skipping invalid rows."""
+    return parse_house(payload, OFFICIAL_HOUSE)
+
+
+def parse_house(payload: Any, house: str) -> list[tuple[date, float]]:
     if not isinstance(payload, list):
         raise FxError('respuesta inesperada')
     series: dict[date, float] = {}
     for row in payload:
-        if not isinstance(row, dict) or row.get('casa') != OFFICIAL_HOUSE:
+        if not isinstance(row, dict) or row.get('casa') != house:
             continue
         try:
             day = date.fromisoformat(str(row['fecha'])[:10])
@@ -45,7 +53,7 @@ def parse_official(payload: Any) -> list[tuple[date, float]]:
         if venta > 0:
             series[day] = venta
     if not series:
-        raise FxError('sin cotizaciones oficiales')
+        raise FxError(f'sin cotizaciones de {house}')
     return sorted(series.items())
 
 
@@ -59,16 +67,48 @@ def rate_on(day: date, series: list[tuple[date, float]]) -> tuple[float, date]:
     return venta, quote_day
 
 
+def _download() -> Any:
+    request = urllib.request.Request(SOURCE_URL, headers={'User-Agent': 'finance-app/1.0', 'Accept': 'application/json'})
+    with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+        return json.loads(response.read().decode('utf-8'))
+
+
+def house_series(now: float | None = None) -> dict[str, list[tuple[date, float]]]:
+    """Cached official, blue and CCL series. Raises FxError when nothing can be read."""
+    current = time.time() if now is None else now
+    if _houses_cache['series'] is not None and current - _houses_cache['loaded_at'] < CACHE_SECONDS:
+        return _houses_cache['series']
+    try:
+        payload = _download()
+        series = {key: parse_house(payload, house) for key, house in HOUSES.items()}
+    except (OSError, ValueError, FxError) as exc:
+        if _houses_cache['series'] is not None:
+            return _houses_cache['series']
+        raise FxError(type(exc).__name__) from exc
+    _houses_cache.update({'loaded_at': current, 'series': series})
+    return series
+
+
+def monthly_rates(series: dict[str, list[tuple[date, float]]], periods: set[str], *, today: date) -> dict[str, dict[str, Any]]:
+    """For each "YYYY-MM", the last selling quote of that month (today's for the month in course)."""
+    out: dict[str, dict[str, Any]] = {}
+    for key, quotes in series.items():
+        out[key] = {}
+        for period in sorted(periods):
+            year, month = int(period[:4]), int(period[5:7])
+            end = date(year + month // 12, month % 12 + 1, 1) - timedelta(days=1)
+            rate, quote_day = rate_on(min(end, today), quotes)
+            out[key][period] = {'rate': rate, 'date': quote_day.isoformat()}
+    return out
+
+
 def official_series(now: float | None = None) -> list[tuple[date, float]]:
     """Cached series. Raises FxError when the source cannot be read and nothing is cached."""
     current = time.time() if now is None else now
     if _cache['series'] is not None and current - _cache['loaded_at'] < CACHE_SECONDS:
         return _cache['series']
     try:
-        request = urllib.request.Request(SOURCE_URL, headers={'User-Agent': 'finance-app/1.0', 'Accept': 'application/json'})
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
-            payload = json.loads(response.read().decode('utf-8'))
-        series = parse_official(payload)
+        series = parse_official(_download())
     except (OSError, ValueError, FxError) as exc:
         if _cache['series'] is not None:
             return _cache['series']

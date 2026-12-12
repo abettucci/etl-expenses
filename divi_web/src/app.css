@@ -335,3 +335,6 @@ label.mapping-search{flex-direction:row;align-items:center}
 .fix-table tbody tr.clickable{cursor:pointer}
 .fix-table .pill{margin-left:6px}
 @media(max-width:640px){.wide-field{grid-column:auto}}
+.currency-switch{display:grid;gap:6px;justify-items:start}
+.currency-switch .segmented{min-width:min(460px,100%)}
+.segmented button:disabled{opacity:.45;cursor:default}
