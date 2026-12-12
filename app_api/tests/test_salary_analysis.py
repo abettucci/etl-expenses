@@ -89,5 +89,17 @@ class GapTests(unittest.TestCase):
         self.assertIsNone(result['year'])
 
 
+class SinceLastRaiseTests(unittest.TestCase):
+    def test_a_raise_is_compared_with_the_inflation_piled_up_since_the_previous_one(self):
+        inflation = {'2024-02': 13.2, '2024-03': 11.0, '2024-04': 8.8, '2024-05': 4.2, '2024-06': 4.6, '2024-07': 4.0}
+        gross = [100, 125, 125, 125, 125, 125, 143.75]
+        steps = sa.analyze([{'period': f'2024-0{m}', 'gross': g, 'net': g} for m, g in enumerate(gross, 1)], inflation)['steps']
+        july = steps[-1]
+        self.assertEqual((july['previous_raise'], july['inflation_since_raise_pct'], july['real_since_raise_pct']),
+                         ('2024-02', 36.9, -16.0))
+        # Nothing to compare the first raise with, and months without a raise carry no figure.
+        self.assertEqual([s['inflation_since_raise_pct'] for s in steps[:-1]], [None] * 5)
+
+
 if __name__ == '__main__':
     unittest.main()
