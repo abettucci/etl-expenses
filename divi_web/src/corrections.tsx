@@ -4,7 +4,10 @@ import { cash, Modal, PageHead, shortDate } from './ui'
 type Api = (path: string, method?: string, body?: unknown) => Promise<any>
 type Row = { source: string; key: string; date: string; merchant: string; raw_merchant: string; category: string; product: string; note: string; amount: number; currency: string; type: string; corrected: boolean }
 type Result = { rows: Row[]; total: number; offset: number; page: number }
-type Options = { merchants: string[]; categories: string[] }
+type Options = { merchants: string[]; categories: string[]; custom?: { merchants: string[]; categories: string[] } }
+type Kind = 'category' | 'merchant'
+
+const same = (a: string, b: string) => a.trim().toLocaleLowerCase('es') === b.trim().toLocaleLowerCase('es')
 
 export const SOURCE_NAMES: Record<string, string> = { bank_payments: 'Tarjeta Santander', bank_transfers: 'Transferencias Santander', mp_data: 'Mercado Pago', mp_transfer_data: 'Transferencias de MP', carrefour_data: 'Carrefour', supermarket_receipts: 'Tickets de súper' }
 const TYPES = [['gasto', 'Gasto'], ['ingreso', 'Ingreso'], ['transferencia propia', 'Transferencia propia'], ['retiro', 'Retiro'], ['excluido', 'No contar']]
@@ -49,12 +52,57 @@ function EditModal({ rows, options, api, close, onSaved }: { rows: Row[]; option
       <label>Nota<input value={note} onChange={e => setNote(e.target.value)} placeholder={one?.note || 'Opcional'} maxLength={200} /></label>
       <datalist id="fix-merchants">{options.merchants.map(value => <option key={value} value={value} />)}</datalist>
       <datalist id="fix-categories">{options.categories.map(value => <option key={value} value={value} />)}</datalist>
+      {[[merchant, options.merchants, 'el comercio'], [category, options.categories, 'la categoría']].map(([value, list, noun]) => {
+        const typed = (value as string).trim()
+        return typed && !(list as string[]).some(item => same(item, typed)) ? <p key={noun as string} className="alert-note">Al guardar se crea {noun as string} «{typed}».</p> : null
+      })}
       {rule && <label className="member-check"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} disabled={!category.trim()} />Usar esta categoría también en los próximos gastos de «{rows[0].raw_merchant}»</label>}
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="modal-actions">
         {rows.some(row => row.corrected) && <button type="button" className="text-link" disabled={busy} onClick={() => void send('/v1/finance/corrections/revert', { items }, 'Corrección deshecha.')}>Deshacer corrección</button>}
         <button type="button" className="outline" onClick={close}>Cancelar</button>
         <button type="submit" className="primary" disabled={busy}>{busy ? 'Guardando…' : 'Guardar'}</button>
+      </div>
+    </form>
+  </Modal>
+}
+
+function CreateModal({ start, options, api, close, onChanged }: { start: Kind; options: Options; api: Api; close: () => void; onChanged: () => void }) {
+  const [kind, setKind] = useState<Kind>(start)
+  const [name, setName] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [done, setDone] = useState('')
+  const all = kind === 'category' ? options.categories : options.merchants
+  const mine = (kind === 'category' ? options.custom?.categories : options.custom?.merchants) ?? []
+  const noun = kind === 'category' ? 'categoría' : 'comercio'
+
+  async function send(path: string, value: string, message: string) {
+    setBusy(true); setError(''); setDone('')
+    try { await api(path, 'POST', { kind, name: value }); setName(''); setDone(message); onChanged() }
+    catch (failure) { setError(failure instanceof Error ? failure.message : 'No pudimos guardar.') }
+    finally { setBusy(false) }
+  }
+  function create(event: FormEvent) {
+    event.preventDefault()
+    const value = name.trim()
+    if (!value) { setError('Escribí un nombre.'); return }
+    if (all.some(item => same(item, value))) { setError(`Ya existe ${kind === 'category' ? 'esa categoría' : 'ese comercio'}.`); return }
+    void send('/v1/finance/catalog', value, `Listo: «${value}» ya aparece al corregir.`)
+  }
+
+  return <Modal title="Crear categoría o comercio" subtitle="Queda disponible para elegir al corregir movimientos." close={close}>
+    <form className="stack" onSubmit={create}>
+      <div className="segmented" role="group" aria-label="Qué crear">
+        {([['category', 'Categoría'], ['merchant', 'Comercio']] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={kind === value} onClick={() => { setKind(value); setError(''); setDone('') }}>{label}</button>)}
+      </div>
+      <label>Nombre<input value={name} onChange={e => setName(e.target.value)} maxLength={kind === 'category' ? 60 : 120} placeholder={kind === 'category' ? 'Mascotas' : 'Veterinaria San Roque'} autoFocus /></label>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      {done && <p className="alert-message" role="status">{done}</p>}
+      {mine.length > 0 && <div><p className="alert-note">Creados a mano ({noun})</p><ul className="catalog-list">{mine.map(value => <li key={value}><span>{value}</span><button type="button" className="text-link" disabled={busy} onClick={() => void send('/v1/finance/catalog/delete', value, `Quitaste «${value}» de la lista.`)}>Quitar</button></li>)}</ul></div>}
+      <div className="modal-actions">
+        <button type="button" className="outline" onClick={close}>Cerrar</button>
+        <button type="submit" className="primary" disabled={busy}>{busy ? 'Guardando…' : 'Crear'}</button>
       </div>
     </form>
   </Modal>
@@ -72,14 +120,16 @@ export function Corrections({ authenticated, api, onLogin }: { authenticated: bo
   const [editing, setEditing] = useState<Row[] | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [creating, setCreating] = useState<Kind | null>(null)
+  const [catalog, setCatalog] = useState(0)
   const [loading, setLoading] = useState(false)
   const [reload, setReload] = useState(0)
   const request = useRef(0)
 
   useEffect(() => {
     if (!authenticated) return
-    void api('/v1/finance/merchant-mapping/options').then(value => setOptions({ merchants: value?.merchants ?? [], categories: value?.categories ?? [] })).catch(() => { /* Typing still works without suggestions. */ })
-  }, [authenticated, api])
+    void api('/v1/finance/merchant-mapping/options').then(value => setOptions({ merchants: value?.merchants ?? [], categories: value?.categories ?? [], custom: value?.custom })).catch(() => { /* Typing still works without suggestions. */ })
+  }, [authenticated, api, catalog, reload])
   useEffect(() => {
     if (!authenticated) return
     const current = ++request.current
@@ -102,6 +152,10 @@ export function Corrections({ authenticated, api, onLogin }: { authenticated: bo
 
   return <div className="page">
     <PageHead title="Corregir datos" description="Cambiá el comercio, la categoría o el tipo de un movimiento. El dato original se conserva y podés deshacer." />
+    <div className="page-actions">
+      <button type="button" className="outline" onClick={() => setCreating('category')}>Nueva categoría</button>
+      <button type="button" className="outline" onClick={() => setCreating('merchant')}>Nuevo comercio</button>
+    </div>
     <div className="data-filters">
       <label className="data-field wide-field"><span>Buscar</span><input type="search" value={q} onChange={e => filter(setQ)(e.target.value)} placeholder="Comercio, categoría, producto, nota o importe" maxLength={80} /></label>
       <label className="data-field"><span>Mes</span><input type="month" value={month} onChange={e => filter(setMonth)(e.target.value)} /></label>
@@ -130,6 +184,7 @@ export function Corrections({ authenticated, api, onLogin }: { authenticated: bo
       {result && result.total > result.page && <div className="data-pager"><span>{result.offset + 1}–{result.offset + rows.length} de {result.total.toLocaleString('es-AR')}</span>
         <div><button className="outline" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - result.page))}>Anterior</button><button className="outline" disabled={offset + result.page >= result.total} onClick={() => setOffset(offset + result.page)}>Siguiente</button></div></div>}
     </section>
+    {creating && <CreateModal start={creating} options={options} api={api} close={() => setCreating(null)} onChanged={() => setCatalog(n => n + 1)} />}
     {editing && <EditModal rows={editing} options={options} api={api} close={() => setEditing(null)} onSaved={message => { setNotice(message); setPicked(new Map()); setReload(n => n + 1) }} />}
   </div>
 }

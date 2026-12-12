@@ -127,7 +127,9 @@ const incomes = { currency: 'ARS', monthly_totals: [], entries: [
   { id: 'a1', month: '2026-11', date: '2026-11-14', amount: 150000, type: 'payment', description: 'Devolución del viaje', source: 'manual' },
   { id: 'a2', month: '2026-10', date: '2026-10-30', amount: 2010000, type: 'salary', description: 'Sueldo Octubre 2026', source: 'payslip' } ] }
 
-export function handle(path, method, query) {
+const custom = { categories: [], merchants: [] }
+
+export function handle(path, method, query, body) {
   const route = `${method} ${path}`
   if (path === '/v1/finance/income/analysis') {
     const steps = [{ from: '2026-09', to: '2026-10', months: 1, gross_change_pct: 2.5, net_change_pct: 2.5, inflation_pct: 2.7, real_change_pct: -0.2, beat_inflation: false, raise: true }, { from: '2026-10', to: '2026-11', months: 1, gross_change_pct: 3.7, net_change_pct: 3.7, inflation_pct: 2.4, real_change_pct: 1.3, beat_inflation: true, raise: true }]
@@ -179,7 +181,12 @@ export function handle(path, method, query) {
   if (route === 'GET /v1/profile/overview') return profile
   if (route === 'GET /v1/integrations/status') return { gmail: { connected: false, has_more: false }, binance: { connected: false } }
   if (path === '/v1/alerts/settings') return { thresholds: { percent_threshold: 15, absolute_threshold: 1000, source: 'stored' }, updated_at: '2026-11-20T10:00:00', updated_by: null, channels: { telegram: true, whatsapp: false }, whatsapp_sender_available: false }
-  if (path === '/v1/finance/merchant-mapping/options') return options
+  if (path === '/v1/finance/merchant-mapping/options') return { ...options, categories: [...new Set([...options.categories, ...custom.categories])], merchants: [...new Set([...options.merchants, ...custom.merchants])], custom }
+  if (path.startsWith('/v1/finance/catalog')) {
+    const key = body?.kind === 'merchant' ? 'merchants' : 'categories'
+    custom[key] = path.endsWith('/delete') ? custom[key].filter(v => v !== body?.name) : [...custom[key], body?.name]
+    return { custom }
+  }
   if (path === '/v1/finance/merchant-mapping/candidates') return candidates
   if (path === '/v1/finance/assistant') return { answer: 'En noviembre gastaste $ 1.248.000. Lo que más pesó fue Supermercado (33%).' }
   return undefined
