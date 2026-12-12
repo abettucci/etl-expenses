@@ -175,7 +175,8 @@ SELECT
     COALESCE(td.categoria, b.categoria) AS categoria,
     -- Only spending stays positive, so every sum of positive amounts is a sum of expenses.
     IF(COALESCE(td.tipo_movimiento, IF(p.transaction_key IS NULL, b.tipo_movimiento, 'transferencia propia')) = 'gasto',
-       ABS(b.monto_total), -ABS(b.monto_total)) AS monto_total,
+       -- A refund stays negative; only a row corrected into an expense is turned positive.
+       IF(b.tipo_movimiento = 'gasto', b.monto_total, ABS(b.monto_total)), -ABS(b.monto_total)) AS monto_total,
     COALESCE(td.tipo_movimiento, IF(p.transaction_key IS NULL, b.tipo_movimiento, 'transferencia propia')) AS tipo_movimiento
   ),
   td.comercio AS comercio_manual,
