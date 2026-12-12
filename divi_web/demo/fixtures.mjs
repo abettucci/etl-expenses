@@ -144,6 +144,13 @@ export function handle(path, method, query) {
     return { ...insights, latest: { ...insights.latest, from, month: to, months: count, total: insights.latest.total * count } }
   }
   if (route === 'GET /v1/finance/comparisons') return comparisons
+  if (route === 'GET /v1/finance/corrections') {
+    const q = (query?.get('q') || '').toLowerCase(), missing = query?.get('missing')
+    const all = txRows.slice(0, 40).map((r, i) => ({ source: r.extraido_de, key: `k${i}`, date: r.fecha.slice(0, 10), merchant: i % 5 === 2 ? 'Sin comercio' : r.comercio, raw_merchant: i % 5 === 2 ? '' : r.comercio.toUpperCase(), category: i % 4 === 1 ? 'Sin categorizar' : r.categoria, product: r.producto, note: '', amount: r.monto_total, currency: r.divisa, type: r.tipo_movimiento, corrected: i === 3 }))
+    const rows = all.filter(r => (!q || `${r.merchant} ${r.category}`.toLowerCase().includes(q)) && (missing !== 'categoria' || r.category === 'Sin categorizar') && (missing !== 'comercio' || r.merchant === 'Sin comercio'))
+    return { rows, total: rows.length, offset: 0, page: 100 }
+  }
+  if (route.startsWith('POST /v1/finance/corrections')) return { updated: 1 }
   if (route === 'GET /v1/finance/expenses/detail') {
     const month = query?.get('to') || '2026-11'
     const rows = CATEGORIES.flatMap(([category, amount], i) => [0.55, 0.3, 0.15].map((part, j) => ({ date: `${month}-${String(26 - i - j * 3).padStart(2, '0')}`, merchant: ['Coto', 'Edenor', 'Rappi', 'YPF', 'Farmacity', 'Netflix', 'Zara', 'Kiosco'][i], category, currency: 'ARS', amount: Math.round(amount * part), amount_ars: Math.round(amount * part), source_label: ['Tarjeta de crédito Santander', 'Mercado Pago · dinero en cuenta', 'Transferencias Santander'][j], note: '' })))

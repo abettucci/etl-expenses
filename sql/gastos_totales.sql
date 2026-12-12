@@ -53,7 +53,12 @@ WITH base AS (
     CAST(card_initial_number AS STRING) AS nro_tarjeta,
     CAST(installments AS STRING) as cuotas,
     settlement_currency as divisa,
-    store_name as comercio,
+    -- El nombre del destinatario viene en STORE_NAME, POS_NAME o SALE_DETAIL según la operación.
+    MAX(COALESCE(
+      NULLIF(NULLIF(TRIM(store_name), ''), 'nan'),
+      IF(REGEXP_CONTAINS(IFNULL(pos_name, ''), r'^\s*([0-9.]*|nan)\s*$'), NULL, TRIM(pos_name)),
+      IF(REGEXP_CONTAINS(IFNULL(sale_detail, ''), r'(?i)item adicional|^\s*"?(varios|nan)?"?\s*$'), NULL, TRIM(REPLACE(sale_detail, '"', '')))
+    )) as comercio,
     CAST(NULL AS STRING) AS producto,
     CAST(NULL AS STRING) AS categoria,
     CAST(NULL AS FLOAT64) AS cantidad_o_peso,
@@ -165,10 +170,17 @@ propias AS (
 
 SELECT
   b.* REPLACE (
+    -- Lo corregido a mano (transaction_details) manda sobre lo que se leyó.
+    COALESCE(td.comercio, b.comercio) AS comercio,
+    COALESCE(td.categoria, b.categoria) AS categoria,
     -- Only spending stays positive, so every sum of positive amounts is a sum of expenses.
-    IF(b.tipo_movimiento = 'gasto' AND p.transaction_key IS NULL, b.monto_total, -ABS(b.monto_total)) AS monto_total,
-    IF(p.transaction_key IS NULL, b.tipo_movimiento, 'transferencia propia') AS tipo_movimiento
+    IF(COALESCE(td.tipo_movimiento, IF(p.transaction_key IS NULL, b.tipo_movimiento, 'transferencia propia')) = 'gasto',
+       -- A refund stays negative; only a row corrected into an expense is turned positive.
+       IF(b.tipo_movimiento = 'gasto', b.monto_total, ABS(b.monto_total)), -ABS(b.monto_total)) AS monto_total,
+    COALESCE(td.tipo_movimiento, IF(p.transaction_key IS NULL, b.tipo_movimiento, 'transferencia propia')) AS tipo_movimiento
   ),
+  td.comercio AS comercio_manual,
+  td.categoria AS categoria_manual,
   td.detalles,
   td.updated_at AS detalles_actualizado_en,
   td.updated_by AS detalles_actualizado_por,

@@ -476,14 +476,20 @@ def load_mapping_for_flow(client, flow_name):
     rows = client.query(query, job_config=cfg).result()
     return [dict(r) for r in rows]
 
+def merchant_name(row):
+    """Who was paid: the first of these that says something. PAYER_NAME is the account owner, not used."""
+    for column in ("COMERCIO", "STORE_NAME", "POS_NAME", "SALE_DETAIL"):
+        text = str(row.get(column) or "").strip().strip('"').strip()
+        if not text or text.lower() in ("nan", "none", "<na>", "varios") or "item adicional" in text.lower():
+            continue
+        if column == "POS_NAME" and re.fullmatch(r"[0-9.]+", text):
+            continue
+        return text
+    return ""
+
+
 def resolve_comercio_column(df):
-    candidates = ["COMERCIO", "STORE_NAME", "PAYER_NAME", "POS_NAME", "EXTERNAL_REFERENCE"]
-    for col in candidates:
-        if col in df.columns:
-            if col != "COMERCIO":
-                df["COMERCIO"] = df[col].astype(str)
-            return "COMERCIO"
-    df["COMERCIO"] = ""
+    df["COMERCIO"] = [merchant_name(row) for row in df.to_dict("records")]
     return "COMERCIO"
 
 def fuzzy_match_comercio(comercio_normalizado: str, match_value: str, threshold: int = 80) -> bool:

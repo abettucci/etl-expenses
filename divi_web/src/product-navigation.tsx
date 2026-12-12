@@ -1,7 +1,7 @@
 import { useState, type MouseEvent, type ReactNode } from 'react'
-import { ArrowLeftRight, Banknote, ChartColumn, ChartPie, Database, House, LineChart, LogOut, Menu, MessageSquare, Plug, Settings, Split, Tags, TrendingUp, User, Users, type LucideIcon } from 'lucide-react'
+import { ArrowLeftRight, Banknote, ChartColumn, ChartPie, Database, House, LineChart, LogOut, Menu, MessageSquare, PencilLine, Plug, Settings, Split, Tags, TrendingUp, User, Users, type LucideIcon } from 'lucide-react'
 
-export type Destination = 'welcome' | 'etl' | 'home' | 'insights' | 'movements' | 'balance' | 'salary' | 'investments' | 'panorama' | 'data' | 'mappings' | 'groups' | 'splitter' | 'connections' | 'profile' | 'settings'
+export type Destination = 'welcome' | 'etl' | 'home' | 'insights' | 'movements' | 'balance' | 'salary' | 'investments' | 'panorama' | 'data' | 'corrections' | 'mappings' | 'groups' | 'splitter' | 'connections' | 'profile' | 'settings'
 type Item = { to: Destination; href: string; label: string; icon: LucideIcon }
 
 const HOME: Item = { to: 'home', href: '/inicio', label: 'Inicio', icon: House }
@@ -19,6 +19,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
     { to: 'splitter', href: '/dividir', label: 'Dividir una cuenta', icon: Split },
   ] },
   { title: 'Configuración', items: [
+    { to: 'corrections', href: '/corregir', label: 'Corregir datos', icon: PencilLine },
     { to: 'data', href: '/finanzas/datos', label: 'Datos', icon: Database },
     { to: 'mappings', href: '/mapeos', label: 'Comercios', icon: Tags },
     { to: 'connections', href: '/conexiones', label: 'Conexiones', icon: Plug },

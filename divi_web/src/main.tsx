@@ -15,6 +15,7 @@ import { landingArea, personalFinanceAnchor } from './landing-navigation'
 import { createAuthSession } from './auth-session'
 import { argentinaDate, expenseDate, householdMonth } from './household'
 import { MerchantMappings } from './merchant-mappings'
+import { Corrections } from './corrections'
 import { Modal, PageHead } from './ui'
 
 if ('serviceWorker' in navigator) {
@@ -29,7 +30,7 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => { void navigator.serviceWorker.register('/sw.js').catch(() => { /* The app still works without offline caching. */ }) })
 }
 
-type View = 'welcome' | 'splitter' | 'home' | 'groups' | 'settings' | 'panorama' | 'etl' | 'balance' | 'insights' | 'data' | 'movements' | 'salary' | 'investments' | 'profile' | 'connections' | 'mappings'
+type View = 'welcome' | 'splitter' | 'home' | 'groups' | 'settings' | 'panorama' | 'etl' | 'balance' | 'insights' | 'data' | 'movements' | 'salary' | 'investments' | 'profile' | 'connections' | 'mappings' | 'corrections'
 type Expense = { title: string; category: string; amount: number; payer: string; date: string }
 type GroupSummary = { group_id: string; name: string; currency: string; role?: string; kind?: 'general' | 'household'; legacy_source_key?: string }
 type GroupMember = { user_id: string; display_name: string; role: string; active: boolean; claim_state: string }
@@ -238,6 +239,7 @@ function App() {
         {view === 'home' && <UnifiedDashboard authenticated={authenticated} api={api} groups={groups} groupsStatus={groupsStatus} onLogin={() => void authenticate('home')} onBalance={() => navigate('balance')} onGroups={id => { if (id) setActiveGroupId(id); navigate('groups') }} onExpense={() => openExpense()} onConnections={() => navigate('connections')} />}
         {(view === 'profile' || view === 'connections' || view === 'settings') && <PersonalProfile section={view === 'connections' ? 'connections' : 'account'} authenticated={authenticated} api={api} onLogin={() => void authenticate(view)} onGroups={() => navigate('groups')} onAssistant={() => setOverlay('assistant')} />}
         {view === 'settings' && authenticated && <Settings notify={notify} onPremium={openPremium} />}
+        {view === 'corrections' && <Corrections authenticated={authenticated} api={api} onLogin={() => void authenticate('corrections')} />}
         {view === 'mappings' && <MerchantMappings authenticated={authenticated} onLogin={() => void authenticate('mappings')} api={api} notify={notify} onBack={() => navigate('data')} />}
         {view === 'groups' && <Groups initialGroupId={activeGroupId} authenticated={authenticated} onLogin={() => void authenticate('groups')} groups={groups} groupsStatus={groupsStatus} refreshSignal={groupRefresh} onRefresh={() => { setGroupsStatus('loading'); void api('/v1/groups').then(result => { if (!Array.isArray(result)) throw new Error('Respuesta inválida'); setGroups(result as GroupSummary[]); setGroupsStatus('ready'); setGroupRefresh(value => value + 1) }).catch(() => { setGroupsStatus('error'); notify('No pudimos actualizar tus grupos.') }) }} onSelectGroup={setActiveGroupId} onExpense={openExpense} />}
         {view === 'panorama' && (authenticated ? <Panorama onConnections={() => navigate('connections')} /> : <section className="card gate"><h1>Proyección</h1><p className="muted">Ingresá para consultar tu historial.</p><button className="primary" onClick={() => void authenticate('panorama')}>Ingresar</button></section>)}

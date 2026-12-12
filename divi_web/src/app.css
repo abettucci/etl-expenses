@@ -330,3 +330,8 @@ label.mapping-search{flex-direction:row;align-items:center}
 .detail-table td small,.detail-merchant small{display:block}
 .detail-merchant{white-space:normal;min-width:160px}
 @media(max-width:640px){.source-row{grid-template-columns:1fr auto}.source-row i,.source-row b{display:none}}
+.wide-field{grid-column:span 2}
+.fix-missing{grid-column:1/-1;justify-self:start;min-width:min(380px,100%)}
+.fix-table tbody tr.clickable{cursor:pointer}
+.fix-table .pill{margin-left:6px}
+@media(max-width:640px){.wide-field{grid-column:auto}}
