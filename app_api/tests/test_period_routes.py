@@ -32,7 +32,8 @@ class PeriodRouteTests(unittest.TestCase):
                      patch.object(self.api, 'FORECAST_ENABLED', True), patch.object(self.api, 'FORECAST_OWNER_SUB', 'owner'),
                      patch.object(self.api, '_forecast_bigquery_client', return_value=(client, Mock())),
                      patch.object(self.api, '_owner_bigquery', return_value=(client, Mock())),
-                     patch.object(self.api, '_fx_series', return_value={}), patch.object(self.api, 'FORECAST_GCP_PROJECT_ID', 'demo-project'),
+                     patch.object(self.api, '_fx_series', return_value={}),
+                     patch.object(self.api.fx_rates, 'house_series', return_value={'blue': [(date(2026, 1, 30), 1500.0)]}), patch.object(self.api, 'FORECAST_GCP_PROJECT_ID', 'demo-project'),
                      patch.object(self.api.fx_rates, 'convert_rows', return_value={'rows': [], **FX, 'skipped': 0}),
                      patch.object(self.api, '_monthly_expense_rows', side_effect=lambda _c, _b, start, end: self.queried.append((start, end)) or (rows, FX))]:
             item.start()
@@ -87,6 +88,7 @@ class PeriodRouteTests(unittest.TestCase):
         self.table.put_item(Item={'pk': 'USER#owner', 'sk': 'PAYSLIP#2026-01', 'period': '2026-01',
                                   'period_label': 'Enero 2026', 'pay_date': None, 'net': 500, 'gross': 600, 'deductions': 100,
                                   'descuentos': [], 'haberes': []})
+        self.assertEqual(self.api._payslip_rates({'2026-01'}), {'blue': {'2026-01': {'rate': 1500.0, 'date': '2026-01-30'}}})
         status, body = self.call('/v1/finance/income-entries')
         self.assertEqual(status, 200, body)
         self.assertEqual([(e['month'], e['amount'], e['source']) for e in body['entries']], [('2026-01', 500.0, 'payslip')])

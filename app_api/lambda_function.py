@@ -942,7 +942,19 @@ def payslips_list(identity: dict[str, str]) -> dict[str, Any]:
         item.pop("sk", None)
         item.pop("pk", None)
     summary = payslip.summarize(items)
-    return {"payslips": sorted(items, key=lambda s: s["period"], reverse=True), "summary": summary, "currency": "ARS"}
+    return {"payslips": sorted(items, key=lambda s: s["period"], reverse=True), "summary": summary, "currency": "ARS",
+            "fx": _payslip_rates({item["period"] for item in items})}
+
+
+def _payslip_rates(periods: set[str]) -> dict[str, Any] | None:
+    """Dollar quotes of each payslip month. Without them the page stays in pesos."""
+    if not periods:
+        return None
+    try:
+        return fx_rates.monthly_rates(fx_rates.house_series(), periods, today=date.today())
+    except fx_rates.FxError as exc:
+        print(f"payslips_fx_failed: {exc}")
+        return None
 
 
 def payslips_delete(identity: dict[str, str], period: str) -> dict[str, Any]:

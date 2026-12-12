@@ -166,7 +166,10 @@ export function handle(path, method, query) {
   if (route === 'GET /v1/finance/data/catalog') return catalog
   if (route === 'GET /v1/finance/data/preview') return { name: 'gastos_totales', type: 'VIEW', rows_total: 4821, limit: 50, offset: 0, columns: txColumns.map(name => ({ name, type: 'STRING' })), rows: txRows.slice(0, 10) }
   if (route === 'GET /v1/finance/data/transactions') return { columns: txColumns, rows: txRows, total: 4821, limit: 50, offset: 0 }
-  if (path.startsWith('/v1/finance/payslips')) return payslips
+  if (path.startsWith('/v1/finance/payslips')) {
+    const rates = base => Object.fromEntries(slips.map(({ period }, i) => [period, { rate: base + i * 20, date: `${period}-28` }]))
+    return { ...payslips, fx: { oficial: rates(1500), blue: rates(1540), ccl: rates(1620) } }
+  }
   if (path.startsWith('/v1/finance/investments')) return investments
   if (route === 'GET /v1/groups') return groups
   if (/^\/v1\/groups\/[^/]+\/members$/.test(path)) return members
