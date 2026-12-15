@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react'
 import { cash, Modal, PageHead, shortDate } from './ui'
 
 type Api = (path: string, method?: string, body?: unknown) => Promise<any>
@@ -11,6 +12,8 @@ const same = (a: string, b: string) => a.trim().toLocaleLowerCase('es') === b.tr
 
 export const SOURCE_NAMES: Record<string, string> = { bank_payments: 'Tarjeta Santander', bank_transfers: 'Transferencias Santander', mp_data: 'Mercado Pago', mp_transfer_data: 'Transferencias de MP', carrefour_data: 'Carrefour', supermarket_receipts: 'Tickets de súper' }
 const TYPES = [['gasto', 'Gasto'], ['ingreso', 'Ingreso'], ['transferencia propia', 'Transferencia propia'], ['retiro', 'Retiro'], ['excluido', 'No contar']]
+type Sort = 'date' | 'merchant' | 'category' | 'amount' | 'type' | 'source'
+const NO_FILTERS = { type: '', merchant: '', category: '', min: '', max: '' }
 const id = (row: Row) => `${row.source}|${row.key}|${row.amount}`
 const amountText = (row: Row) => row.currency === 'ARS' ? cash(Math.abs(row.amount)) : `${row.currency} ${Math.abs(row.amount).toLocaleString('es-AR', { maximumFractionDigits: 2 })}`
 
@@ -114,6 +117,9 @@ export function Corrections({ authenticated, api, onLogin }: { authenticated: bo
   const [source, setSource] = useState('')
   const [missing, setMissing] = useState('')
   const [offset, setOffset] = useState(0)
+  const [columns, setColumns] = useState(NO_FILTERS)
+  const [sort, setSort] = useState<Sort>('date')
+  const [dir, setDir] = useState<'asc' | 'desc'>('desc')
   const [result, setResult] = useState<Result | null>(null)
   const [options, setOptions] = useState<Options>({ merchants: [], categories: [] })
   const [picked, setPicked] = useState<Map<string, Row>>(new Map())
@@ -136,16 +142,24 @@ export function Corrections({ authenticated, api, onLogin }: { authenticated: bo
     // Search as you type, without one request per key.
     const timer = window.setTimeout(() => {
       setLoading(true); setError('')
-      const query = new URLSearchParams({ q, month, source, missing, offset: String(offset) })
+      const query = new URLSearchParams({ q, month, source, missing, offset: String(offset), type: columns.type, merchant: columns.merchant,
+        category: columns.category, min_amount: columns.min, max_amount: columns.max, sort, dir })
       void api(`/v1/finance/corrections?${query}`).then(value => { if (current === request.current) setResult(value as Result) })
         .catch(failure => { if (current === request.current) setError(failure instanceof Error ? failure.message : 'No pudimos buscar.') })
         .finally(() => { if (current === request.current) setLoading(false) })
     }, 300)
     return () => window.clearTimeout(timer)
-  }, [authenticated, api, q, month, source, missing, offset, reload])
+  }, [authenticated, api, q, month, source, missing, offset, columns, sort, dir, reload])
 
   if (!authenticated) return <section className="card gate"><h1>Corregir datos</h1><p className="muted">Ingresá para ver tus movimientos.</p><button className="primary" onClick={onLogin}>Ingresar</button></section>
   const filter = (set: (value: string) => void) => (value: string) => { set(value); setOffset(0); setPicked(new Map()) }
+  const setColumn = (key: keyof typeof NO_FILTERS) => (value: string) => { setColumns(current => ({ ...current, [key]: value })); setOffset(0); setPicked(new Map()) }
+  const filtered = Object.values(columns).some(Boolean)
+  // A first click sorts from the smallest or the oldest; dates and amounts start from the largest.
+  const sortBy = (column: Sort) => { setDir(sort === column ? (dir === 'asc' ? 'desc' : 'asc') : column === 'date' || column === 'amount' ? 'desc' : 'asc'); setSort(column); setOffset(0) }
+  const head = (column: Sort, label: string, className?: string) => <th className={className} aria-sort={sort === column ? (dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+    <button type="button" className="sort-head" onClick={() => sortBy(column)}>{label}
+      {sort === column ? (dir === 'asc' ? <ArrowUp size={13} /> : <ArrowDown size={13} />) : <ChevronsUpDown size={13} className="sort-idle" />}</button></th>
   const toggle = (row: Row) => setPicked(current => { const next = new Map(current); if (next.has(id(row))) next.delete(id(row)); else next.set(id(row), row); return next })
   const rows = result?.rows ?? []
   const allPicked = rows.length > 0 && rows.every(row => picked.has(id(row)))
@@ -168,12 +182,22 @@ export function Corrections({ authenticated, api, onLogin }: { authenticated: bo
     {error && <p className="balance-error" role="alert">{error}<button className="outline" onClick={() => setReload(n => n + 1)}>Reintentar</button></p>}
     <section className="data-card" aria-busy={loading}>
       <div className="data-toolbar">
-        <span>{result ? `${result.total.toLocaleString('es-AR')} movimientos` : 'Buscando…'}</span>
+        <span>{result ? `${result.total.toLocaleString('es-AR')} movimientos` : 'Buscando…'}{filtered && <button className="text-link" onClick={() => { setColumns(NO_FILTERS); setOffset(0) }}> · Quitar filtros de columnas</button>}</span>
         {picked.size > 0 && <div className="page-actions"><button className="text-link" onClick={() => setPicked(new Map())}>Quitar selección</button><button className="primary" onClick={() => setEditing([...picked.values()])}>Corregir {picked.size} seleccionado{picked.size === 1 ? '' : 's'}</button></div>}
       </div>
       <div className="data-table-wrap"><table className="data-table fix-table">
         <thead><tr><th><input type="checkbox" aria-label="Seleccionar todos" checked={allPicked} onChange={() => setPicked(current => { const next = new Map(current); rows.forEach(row => allPicked ? next.delete(id(row)) : next.set(id(row), row)); return next })} /></th>
-          <th>Fecha</th><th>Comercio</th><th>Categoría</th><th className="num">Monto</th><th>Tipo</th><th>Fuente</th><th><span className="sr-only">Editar</span></th></tr></thead>
+          {head('date', 'Fecha')}{head('merchant', 'Comercio')}{head('category', 'Categoría')}{head('amount', 'Monto', 'num')}{head('type', 'Tipo')}{head('source', 'Fuente')}<th><span className="sr-only">Editar</span></th></tr>
+          <tr className="filter-row">
+            <th />
+            <th />
+            <th><input type="search" aria-label="Filtrar por comercio" placeholder="Filtrar" value={columns.merchant} onChange={e => setColumn('merchant')(e.target.value)} maxLength={80} /></th>
+            <th><input type="search" aria-label="Filtrar por categoría" placeholder="Filtrar" value={columns.category} onChange={e => setColumn('category')(e.target.value)} maxLength={60} /></th>
+            <th><div className="amount-range"><input inputMode="decimal" aria-label="Monto desde" placeholder="Desde" value={columns.min} onChange={e => setColumn('min')(e.target.value)} />
+              <input inputMode="decimal" aria-label="Monto hasta" placeholder="Hasta" value={columns.max} onChange={e => setColumn('max')(e.target.value)} /></div></th>
+            <th><select aria-label="Filtrar por tipo" value={columns.type} onChange={e => setColumn('type')(e.target.value)}><option value="">Todos</option>{TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></th>
+            <th /><th />
+          </tr></thead>
         <tbody>{rows.map(row => <tr key={id(row)} className="clickable" onDoubleClick={() => setEditing([row])}>
           <td><input type="checkbox" aria-label={`Seleccionar ${row.merchant}`} checked={picked.has(id(row))} onChange={() => toggle(row)} /></td>
           <td>{shortDate(row.date)} {row.date.slice(0, 4)}</td>
