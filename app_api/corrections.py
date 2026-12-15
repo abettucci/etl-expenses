@@ -13,6 +13,9 @@ from forecast import _safe_identifier, _shared_expense_parts
 TYPES = ('gasto', 'ingreso', 'retiro', 'transferencia propia', 'excluido')
 SOURCES = ('bank_payments', 'bank_transfers', 'mp_data', 'mp_transfer_data', 'carrefour_data', 'supermarket_receipts')
 MAX_ITEMS = 200
+# What each sortable column sorts by. Only these ever reach the query.
+SORTS = {'date': 'day', 'merchant': 'LOWER(merchant)', 'category': 'LOWER(category)', 'amount': 'ABS(amount)',
+         'type': 'kind', 'source': 'source'}
 PAGE = 100
 
 
@@ -23,6 +26,25 @@ def _text(value: Any, limit: int, label: str) -> str | None:
     if len(text) > limit:
         raise ValueError(f'{label} admite hasta {limit} caracteres')
     return text or None
+
+
+def _amount(value: Any) -> float | None:
+    text = str(value if value is not None else '').strip().replace(' ', '')
+    if not text:
+        return None
+    if ',' in text:  # Argentine format: 1.234,56
+        text = text.replace('.', '').replace(',', '.')
+    try:
+        number = abs(float(text))
+    except ValueError:
+        raise ValueError('El importe no es válido') from None
+    if number != number or number > 1e12:
+        raise ValueError('El importe no es válido')
+    return number
+
+
+def _like(value: str) -> str:
+    return '%' + value.lower().replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
 
 
 def parse_search(params: dict[str, Any]) -> dict[str, Any]:
@@ -39,8 +61,19 @@ def parse_search(params: dict[str, Any]) -> dict[str, Any]:
     raw_offset = str(params.get('offset') or '0')
     if not raw_offset.isdigit() or int(raw_offset) > 100000:
         raise ValueError('La página no es válida')
+    kind = str(params.get('type') or '')
+    if kind and kind not in TYPES:
+        raise ValueError('El tipo no es válido')
+    sort = str(params.get('sort') or 'date')
+    direction = str(params.get('dir') or 'desc')
+    if sort not in SORTS or direction not in ('asc', 'desc'):
+        raise ValueError('El orden no es válido')
     return {'q': _text(params.get('q'), 80, 'La búsqueda') or '', 'month': month, 'source': source,
-            'missing': missing, 'offset': int(raw_offset)}
+            'missing': missing, 'offset': int(raw_offset), 'type': kind,
+            'merchant': _text(params.get('merchant'), 80, 'El comercio') or '',
+            'category': _text(params.get('category'), 60, 'La categoría') or '',
+            'min_amount': _amount(params.get('min_amount')), 'max_amount': _amount(params.get('max_amount')),
+            'sort': sort, 'dir': direction}
 
 
 def search_query(*, project: str, dataset: str, view: str, mapping_table: str, use_mapping: bool,
@@ -60,6 +93,19 @@ def search_query(*, project: str, dataset: str, view: str, mapping_table: str, u
     if filters['source']:
         where.append('source = @source')
         params.append(('source', 'STRING', filters['source']))
+    if filters['type']:
+        where.append('kind = @type')
+        params.append(('type', 'STRING', filters['type']))
+    for name in ('merchant', 'category'):
+        if filters[name]:
+            where.append(f'LOWER({name}) LIKE @{name}_like')
+            params.append((f'{name}_like', 'STRING', _like(filters[name])))
+    if filters['min_amount'] is not None:
+        where.append('ABS(amount) >= @min_amount')
+        params.append(('min_amount', 'FLOAT64', filters['min_amount']))
+    if filters['max_amount'] is not None:
+        where.append('ABS(amount) <= @max_amount')
+        params.append(('max_amount', 'FLOAT64', filters['max_amount']))
     if filters['missing'] == 'categoria':
         where.append("category = 'Sin categorizar'")
     if filters['missing'] == 'comercio':
@@ -80,7 +126,7 @@ def search_query(*, project: str, dataset: str, view: str, mapping_table: str, u
     SELECT *, COUNT(*) OVER() AS total
     FROM normalized
     {'WHERE ' + ' AND '.join(where) if where else ''}
-    ORDER BY day DESC, ABS(amount) DESC, transaction_key
+    ORDER BY {SORTS[filters['sort']]} {filters['dir'].upper()}, day DESC, ABS(amount) DESC, transaction_key
     LIMIT {PAGE} OFFSET @offset
     """
     return query, params

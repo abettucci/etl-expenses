@@ -24,8 +24,18 @@ class SearchTests(unittest.TestCase):
         sql, _ = query()
         self.assertLess(sql.index('g.categoria_manual'), sql.index('m.categoria'))
 
+    def test_column_filters_and_sorting_are_parameters_or_from_a_fixed_list(self):
+        sql, params = query(type='gasto', merchant="x' OR 1=1", category='comi', min_amount='1.000,50', max_amount='2500', sort='amount', dir='asc')
+        named = dict((n, v) for n, _, v in params)
+        self.assertEqual((named['type'], named['min_amount'], named['max_amount']), ('gasto', 1000.5, 2500.0))
+        self.assertEqual(named['merchant_like'], "%x' or 1=1%")
+        self.assertNotIn('1=1', sql)
+        self.assertIn('ORDER BY ABS(amount) ASC, day DESC', sql)
+        self.assertIn('ORDER BY day DESC', query()[0])
+
     def test_bad_filters_are_refused(self):
-        for params in ({'month': '2026-13'}, {'source': 'x'}, {'missing': 'todo'}, {'offset': '-1'}):
+        for params in ({'month': '2026-13'}, {'source': 'x'}, {'missing': 'todo'}, {'offset': '-1'}, {'type': 'regalo'},
+                       {'min_amount': 'mucho'}, {'sort': 'amount; DROP TABLE x'}, {'dir': 'up'}):
             with self.assertRaises(ValueError):
                 corrections.parse_search(params)
 
