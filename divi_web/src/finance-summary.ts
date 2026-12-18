@@ -1,5 +1,6 @@
-export type MonthlyActual = { month: string; income: number | null; expenses: number | null; savings: number | null; savings_rate: number | null; partial: boolean }
-export type BalanceReport = { currency: 'ARS'; as_of: string; mode: 'live'; months: MonthlyActual[]; notice?: string }
+export type MonthlyActual = { month: string; income: number | null; expenses: number | null; savings: number | null; savings_rate: number | null; partial: boolean
+  income_registered?: number | null; income_banks?: { mercado_pago?: number; santander?: number } }
+export type BalanceReport = { currency: 'ARS'; as_of: string; mode: 'live'; months: MonthlyActual[]; notice?: string; bank_income?: { included: boolean; available: boolean } }
 export type Metric = 'income' | 'expenses' | 'savings'
 
 export function previousMonth(month: string) {
