@@ -31,7 +31,7 @@ from botocore.config import Config
 
 from domain import allocations_from_items, expense_allocations, group_balances, money, normalize_payers, parse_amount_text, replace_ledger_user_id, simplify_debts
 from forecast import build_monthly_forecast, expense_days_query, monthly_expenses_query, payment_days_query
-from finance_balance import build_balance, build_gmail_balance, save_income
+from finance_balance import bank_income_by_month, bank_income_query, build_balance, build_gmail_balance, save_income
 from finance_balance import require_finance_owner
 from personal_workspace import overview as workspace_overview, question_body
 import user_integrations
@@ -1166,7 +1166,21 @@ def finance_income_analysis(identity: dict[str, str], params: dict[str, Any]) ->
     return result
 
 
-def finance_balance(identity: dict[str, str]) -> dict[str, Any]:
+def _bank_incomes(identity: dict[str, str], start: str, end: str) -> dict[str, dict[str, Any]]:
+    """Money received in Mercado Pago and in the bank, by month. Nothing if it cannot be read."""
+    try:
+        client, bigquery = _owner_bigquery(identity)
+        first = date.fromisoformat(f"{start}-01")
+        last = date.fromisoformat(f"{end}-01")
+        last = date(last.year + last.month // 12, last.month % 12 + 1, 1) - timedelta(days=1)
+        sql = bank_income_query(FORECAST_GCP_PROJECT_ID, FORECAST_BQ_DATASET, FORECAST_GASTOS_VIEW)
+        return bank_income_by_month(_run_bigquery(client, bigquery, sql, [("start", "DATE", first), ("end", "DATE", last)]))
+    except Exception as exc:
+        print(f"bank_income_failed: {type(exc).__name__}")
+        return None
+
+
+def finance_balance(identity: dict[str, str], params: dict[str, Any] | None = None) -> dict[str, Any]:
     if not (FORECAST_ENABLED and FORECAST_OWNER_SUB and hmac.compare_digest(identity['user_id'], FORECAST_OWNER_SUB)):
         try:
             connection = user_integrations._connection(connections_table, identity['user_id'], 'gmail') if connections_table is not None else {}
@@ -1195,7 +1209,11 @@ def finance_balance(identity: dict[str, str]) -> dict[str, Any]:
         typed = [row for row in result.get('Items', []) if row['sk'].startswith('FINANCE_INCOME#')]
         entries = [row for row in _with_payslips(identity, table, _income_rows(table, identity['user_id'], income_entries.PREFIX), typed)
                    if start <= income_entries.parse_key(row['sk'])[0] <= end]
-        return build_balance(forecast, income_entries.month_totals(incomes, entries))
+        wanted = str((params or {}).get('bank_income') or '1') != '0'
+        bank = _bank_incomes(identity, start, end) if wanted else None
+        report = build_balance(forecast, income_entries.month_totals(incomes, entries), bank if wanted and bank is not None else None)
+        report['bank_income'] = {'included': bool(wanted and bank is not None), 'available': bank is not None or not wanted}
+        return report
     except Exception as exc:
         print(f'finance_balance_failed: {type(exc).__name__}')
         raise ApiError(503, 'No pudimos cargar el balance mensual') from None
@@ -2445,7 +2463,7 @@ def route(event: dict[str, Any]) -> dict[str, Any]:
     if len(segments) == 5 and segments[:3] == ['v1', 'finance', 'income-entries'] and method == 'DELETE':
         return response(200, income_delete(identity, segments[3], segments[4]))
     if path == '/v1/finance/balance' and method == 'GET':
-        return response(200, finance_balance(identity))
+        return response(200, finance_balance(identity, event.get('queryStringParameters') or {}))
     if len(segments) == 4 and segments[:3] == ['v1', 'finance', 'income'] and method == 'PUT':
         return response(200, finance_save_income(identity, segments[3], payload))
     if path == "/v1/finance/merchant-mapping/options" and method == "GET":

@@ -37,7 +37,43 @@ def save_income(table, *, user_id, enabled, owner_sub, month, payload, today, up
     return {'month': month, 'amount': amount, 'currency': 'ARS', 'source': 'manual_monthly_total'}
 
 
-def build_balance(forecast, incomes):
+_IDENTIFIER = re.compile(r'[A-Za-z0-9_-]{1,128}')
+
+
+def bank_income_query(project, dataset, view):
+    """Money received per month and source, from the movements view. Read only.
+
+    A transfer from the own Santander account that lands in Mercado Pago is not income:
+    the view already marks the bank side as an own transfer, so its twin here is left out.
+    """
+    for name in (project, dataset, view):
+        if not isinstance(name, str) or not _IDENTIFIER.fullmatch(name):
+            raise ValueError('Nombre de tabla inválido')
+    source = f'`{project}.{dataset}.{view}`'
+    return f"""
+    SELECT FORMAT_DATE('%Y-%m', DATE(m.fecha)) AS month, IF(m.extraido_de = 'mp_data', 'mercado_pago', 'santander') AS source,
+           SUM(-m.monto_total) AS amount
+    FROM {source} AS m
+    WHERE m.tipo_movimiento = 'ingreso' AND m.divisa = 'ARS' AND DATE(m.fecha) BETWEEN @start AND @end
+      AND NOT EXISTS (SELECT 1 FROM {source} AS t
+                      WHERE t.extraido_de = 'bank_transfers' AND t.tipo_movimiento = 'transferencia propia' AND t.divisa = m.divisa
+                        AND ABS(ABS(t.monto_total) - ABS(m.monto_total)) < 0.01
+                        AND ABS(DATE_DIFF(DATE(t.fecha), DATE(m.fecha), DAY)) <= 1)
+    GROUP BY 1, 2
+    """
+
+
+def bank_income_by_month(rows):
+    """{'2026-11': {'mercado_pago': Decimal, 'santander': Decimal}} from the query rows."""
+    result = {}
+    for row in rows:
+        amount = Decimal(str(row['amount'] or 0))
+        if amount > 0:
+            result.setdefault(row['month'], {})[row['source']] = amount
+    return result
+
+
+def build_balance(forecast, incomes, bank=None):
     current = forecast['period']['forecast_month'][:7]
     amounts = {row['month']: Decimal(str(row['amount'])) for row in incomes}
     history = [(row['month'][:7], row['amount'], row.get('recorded', False))
@@ -47,6 +83,10 @@ def build_balance(forecast, incomes):
     months = []
     for month, expense, recorded in history:
         income = amounts.get(month)
+        registered = income
+        received = sum(bank.get(month, {}).values(), Decimal('0')) if bank else Decimal('0')
+        if received:
+            income = (income or Decimal('0')) + received
         spent = Decimal(str(expense)) if recorded else None
         saving = income - spent if income is not None and spent is not None else None
         rate = saving / income * 100 if saving is not None and income > 0 else None
@@ -55,6 +95,9 @@ def build_balance(forecast, incomes):
                        'savings': float(saving) if saving is not None else None,
                        'savings_rate': round(float(rate), 2) if rate is not None else None,
                        'partial': month == current})
+        if bank is not None:
+            months[-1]['income_registered'] = float(registered) if registered is not None else None
+            months[-1]['income_banks'] = {name: float(value) for name, value in bank.get(month, {}).items()}
     return {'currency': 'ARS', 'as_of': forecast['as_of'], 'mode': 'live',
             'income_source': 'manual_monthly_total', 'expense_source': 'etl_aggregated_read_only',
             'months': months}

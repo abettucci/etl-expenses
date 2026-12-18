@@ -73,6 +73,37 @@ class BalanceTests(unittest.TestCase):
             validate_income('2026-09', {'amount': '100', 'currency': 'USD'}, today=date(2026, 10, 1))
 
 
+class BankIncomeTests(unittest.TestCase):
+    def test_received_money_adds_to_what_was_registered_and_is_itemised(self):
+        from decimal import Decimal
+        bank = {'2026-08': {'mercado_pago': Decimal('30'), 'santander': Decimal('10')}}
+        result = build_balance(fixture(), [{'month': '2026-08', 'amount': '100'}], bank)
+        august = next(m for m in result['months'] if m['month'] == '2026-08')
+        self.assertEqual((august['income'], august['income_registered'], august['income_banks']), (140.0, 100.0, {'mercado_pago': 30.0, 'santander': 10.0}))
+        self.assertEqual(august['savings'], 60)
+        september = next(m for m in result['months'] if m['month'] == '2026-09')
+        self.assertIsNone(september['income'])  # nothing registered and nothing received: still unknown
+
+    def test_a_month_with_only_received_money_has_income(self):
+        from decimal import Decimal
+        result = build_balance(fixture(), [], {'2026-09': {'mercado_pago': Decimal('50')}})
+        self.assertEqual(next(m for m in result['months'] if m['month'] == '2026-09')['income'], 50.0)
+
+    def test_without_the_option_the_report_is_unchanged(self):
+        self.assertNotIn('income_registered', build_balance(fixture(), [])['months'][0])
+
+    def test_query_is_read_only_parameterised_and_skips_own_transfers(self):
+        from finance_balance import bank_income_by_month, bank_income_query
+        sql = bank_income_query('demo-project', 'PRD', 'gastos_totales')
+        self.assertIn('@start', sql)
+        self.assertIn("'transferencia propia'", sql)
+        self.assertNotIn('INSERT', sql.upper())
+        with self.assertRaises(ValueError):
+            bank_income_query('demo-project', 'PRD', 'x`; DROP')
+        self.assertEqual(bank_income_by_month([{'month': '2026-08', 'source': 'santander', 'amount': 5}, {'month': '2026-08', 'source': 'mercado_pago', 'amount': -1}]),
+                         {'2026-08': {'santander': __import__('decimal').Decimal('5')}})
+
+
 class ApiBalanceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

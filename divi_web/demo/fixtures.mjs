@@ -5,10 +5,14 @@ const INCOME = [1850000, 2420000, 1920000, 1960000, 2010000, 2085000, null]
 
 const balance = {
   mode: 'live', currency: 'ARS', as_of: '2026-12-05',
+  bank_income: { included: true, available: true },
   months: MONTHS.map((month, i) => {
-    const income = INCOME[i], expenses = EXPENSES[i]
+    const registered = INCOME[i], expenses = EXPENSES[i]
+    const mp = registered === null ? 0 : [213000, 480000, 0, 1617000, 95000, 330000][i % 6]
+    const income = registered === null ? null : registered + mp
     const savings = income === null ? null : income - expenses
-    return { month, income, expenses, savings, savings_rate: income ? Math.round(savings / income * 1000) / 10 : null, partial: month === '2026-12' }
+    return { month, income, expenses, savings, savings_rate: income ? Math.round(savings / income * 1000) / 10 : null, partial: month === '2026-12',
+      income_registered: registered, income_banks: mp ? { mercado_pago: mp } : {} }
   }),
 }
 
@@ -141,7 +145,12 @@ export function handle(path, method, query, body) {
   if (route === 'POST /v1/finance/income-entries/preview') return { kind: 'payslip', draft: { date: '2026-11-28', amount: '2085000.00', type: 'salary', description: 'Sueldo Noviembre 2026' } }
   if (route === 'POST /v1/finance/income-entries') { incomes.entries.unshift({ id: `n${incomes.entries.length}`, month: '2026-12', date: '2026-12-05', amount: 100000, type: 'payment', description: 'Ingreso de prueba', source: 'manual' }); return incomes }
   if (path.startsWith('/v1/finance/income-entries')) return incomes
-  if (route === 'GET /v1/finance/balance') return balance
+  if (route === 'GET /v1/finance/balance') {
+    if (query?.get('bank_income') !== '0') return balance
+    return { ...balance, bank_income: { included: false, available: true }, months: balance.months.map(m => {
+      const savings = m.income_registered === null ? null : m.income_registered - m.expenses
+      return { ...m, income: m.income_registered, savings, savings_rate: m.income_registered ? Math.round(savings / m.income_registered * 1000) / 10 : null, income_banks: {} } }) }
+  }
   if (route === 'GET /v1/finance/insights') {
     const from = query?.get('from') || insights.latest.month, to = query?.get('to') || insights.latest.month
     const count = (Number(to.slice(0, 4)) - Number(from.slice(0, 4))) * 12 + Number(to.slice(5)) - Number(from.slice(5)) + 1
