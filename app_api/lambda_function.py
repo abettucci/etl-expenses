@@ -1640,22 +1640,25 @@ def create_identity_link(user_id: str) -> dict[str, Any]:
     return {"code": code, "expires_in_minutes": 15, "instruction": "Enviá /vincular " + code + " al bot de grupos desde tu chat privado de Telegram."}
 
 
-def claim_telegram_identity(code: str, telegram_user_id: str, display_name: str = "") -> dict[str, Any]:
-    """Promote pending legacy Telegram memberships to the authenticated user."""
+def claim_telegram_identity(code: str, telegram_user_id: str, display_name: str = "", channel: str = "telegram") -> dict[str, Any]:
+    """Promote pending legacy Telegram memberships to the authenticated user.
+
+    Other chat channels (WhatsApp) have no legacy memberships: they only bind the identity.
+    """
     link = get_item(f"IDENTITY_LINK#{code.strip().upper()}", "META", required=False)
     if not link or int(link.get("ttl", 0)) <= int(time.time()):
         raise ApiError(400, "El código venció o ya fue utilizado")
-    identity_pk = f"EXTERNAL#TELEGRAM#{telegram_user_id}"
+    identity_pk = f"EXTERNAL#{channel.upper()}#{telegram_user_id}"
     existing_identity = get_item(identity_pk, "META", required=False)
     if existing_identity and existing_identity.get("user_id") != link["user_id"]:
-        raise ApiError(409, "Esta cuenta de Telegram ya está vinculada a otra cuenta web")
+        raise ApiError(409, f"Esta cuenta de {CHANNEL_NAMES[channel]} ya está vinculada a otra cuenta web")
     links = table.query(KeyConditionExpression=Key("pk").eq(identity_pk) & Key("sk").begins_with("GROUP#")).get("Items", [])
     if not links:
         # New users can link without legacy memberships. Bind the trusted
         # webhook identity and consume the one-time code in one transaction.
         try:
             dynamodb.meta.client.transact_write_items(TransactItems=[
-                {"Put": {"TableName": TABLE_NAME, "Item": marshal({"pk": identity_pk, "sk": "META", "entity": "telegram_identity", "user_id": link["user_id"], "linked_at": now()}),
+                {"Put": {"TableName": TABLE_NAME, "Item": marshal({"pk": identity_pk, "sk": "META", "entity": f"{channel}_identity", "user_id": link["user_id"], "linked_at": now()}),
                          "ConditionExpression": "attribute_not_exists(user_id) OR user_id = :user",
                          "ExpressionAttributeValues": marshal({":user": link["user_id"]})}},
                 {"Delete": {"TableName": TABLE_NAME, "Key": marshal({"pk": link["pk"], "sk": "META"}),
@@ -1667,7 +1670,7 @@ def claim_telegram_identity(code: str, telegram_user_id: str, display_name: str 
             if exc.response.get("Error", {}).get("Code") == "TransactionCanceledException":
                 raise ApiError(409, "No pudimos usar este código. Generá uno nuevo y reintentá.") from None
             raise
-        put_audit(link["user_id"], "identity_link.claimed", "telegram")
+        put_audit(link["user_id"], "identity_link.claimed", channel)
         return {"linked_groups": 0, "user_id": link["user_id"]}
     user_id = link["user_id"]
     for external in links:
@@ -2209,13 +2212,16 @@ def _group_bot_reply(chat_id: int, text: str) -> None:
     requests.post(f"https://api.telegram.org/bot{config['token']}/sendMessage", json={"chat_id": chat_id, "text": text}, timeout=8).raise_for_status()
 
 
-def _group_bot_user(telegram_user_id: str) -> str | None:
-    identity = get_item(f"EXTERNAL#TELEGRAM#{telegram_user_id}", "META", required=False)
+CHANNEL_NAMES = {"telegram": "Telegram", "whatsapp": "WhatsApp"}
+
+
+def _group_bot_user(external_id: str, channel: str = "telegram") -> str | None:
+    identity = get_item(f"EXTERNAL#{channel.upper()}#{external_id}", "META", required=False)
     return str(identity["user_id"]) if identity and identity.get("user_id") else None
 
 
-def _group_bot_chat_group(chat_id: object) -> dict[str, Any] | None:
-    link = get_item(f"TELEGRAM_GROUP#{chat_id}", "META", required=False)
+def _group_bot_chat_group(chat_id: object, channel: str = "telegram") -> dict[str, Any] | None:
+    link = get_item(f"{channel.upper()}_GROUP#{chat_id}", "META", required=False)
     if not link or not link.get("group_id"):
         return None
     return get_item(f"GROUP#{link['group_id']}", "META", required=False)
@@ -2256,6 +2262,97 @@ def _parse_group_amount(raw: str) -> Decimal:
     return amount
 
 
+GROUP_BOT_HELP = ("👋 Divi Groups\n\n/vincular CODIGO: vincular tu cuenta (en un chat privado)\n/grupos: listar tus grupos\n"
+                  "En un grupo: /grupo NOMBRE para vincularlo, y luego /saldo, /gastos y /gasto MONTO DESCRIPCION.")
+
+
+def group_bot_reply_text(channel: str, sender_id: str, chat_id: object, chat_type: str, text: str, display_name: str = "") -> str:
+    """One set of commands for every chat app. Returns the text to answer with."""
+    command, *arguments = text.split()
+    command = command.split("@", 1)[0].lower()
+    if command in {"/start", "/help", "/ayuda"}:
+        return GROUP_BOT_HELP
+    if command == "/vincular" and arguments:
+        if chat_type != "private":
+            return "Por seguridad, usá /vincular solo en un chat privado con el bot. No compartas códigos de vinculación."
+        try:
+            args = (arguments[0], sender_id, display_name)
+            result = claim_telegram_identity(*args) if channel == "telegram" else claim_telegram_identity(*args, channel=channel)
+            return f"✅ Cuenta vinculada. Recuperaste {result['linked_groups']} grupo(s). Volvé a la web y actualizá Mis grupos."
+        except ApiError as exc:
+            return exc.message
+    user_id = _group_bot_user(sender_id, channel)
+    if command == "/grupos":
+        if not user_id:
+            return "Vinculá primero tu cuenta desde un chat privado: /vincular CODIGO."
+        rows = table.query(KeyConditionExpression=Key("pk").eq(f"USER#{user_id}") & Key("sk").begins_with("GROUP#")).get("Items", [])
+        names = [get_item(f"GROUP#{row['group_id']}", "META", required=False) for row in rows]
+        group_names = [str(group.get("name", "Grupo")) for group in names if group]
+        return "👥 Tus grupos:\n" + "\n".join(f"• {name}" for name in group_names) if group_names else "No tenés grupos vinculados todavía."
+    if command == "/grupo":
+        return _link_chat_to_group(channel, user_id, chat_id, chat_type, " ".join(arguments))
+    if command in {"/saldo", "/gastos"}:
+        group = _group_bot_chat_group(chat_id, channel)
+        if not user_id:
+            return "Vinculá tu cuenta desde un chat privado con /vincular CODIGO."
+        if not group:
+            return "Este chat no está vinculado a un grupo de Divi. Usá /grupo NOMBRE."
+        try:
+            return _format_group_bot_settlements(group["group_id"], user_id) if command == "/saldo" else _format_recent_group_expenses(group["group_id"], user_id)
+        except ApiError as exc:
+            return exc.message
+    if command == "/gasto":
+        group = _group_bot_chat_group(chat_id, channel)
+        detail = text.partition(" ")[2].strip().split(maxsplit=1)
+        if not user_id:
+            return "Vinculá tu cuenta desde un chat privado con /vincular CODIGO."
+        if not group:
+            return "Este chat no está vinculado a un grupo de Divi. Usá /grupo NOMBRE."
+        if len(detail) != 2:
+            return "Formato: /gasto MONTO DESCRIPCION. Ejemplo: /gasto 12500,50 Cena."
+        try:
+            amount = _parse_group_amount(detail[0])
+            participants = sorted(_expense_member_ids(group["group_id"]))
+            create_expense(group["group_id"], user_id, {
+                "amount": str(amount), "description": detail[1], "participants": participants,
+                "split_method": "equal", "paid_by": user_id,
+            })
+            return f"✅ Gasto agregado: {detail[1]} · ${amount}. Dividido entre {len(participants)} integrantes."
+        except ApiError as exc:
+            return exc.message
+    return "Comando no reconocido. Usá /ayuda para ver las opciones disponibles."
+
+
+def _link_chat_to_group(channel: str, user_id: str | None, chat_id: object, chat_type: str, name: str) -> str:
+    """Ties a group chat to one of the person's Divi groups, by name. Only members can do it."""
+    if not user_id:
+        return "Vinculá primero tu cuenta desde un chat privado: /vincular CODIGO."
+    if chat_type == "private":
+        return "Usá /grupo NOMBRE dentro del chat del grupo que querés vincular."
+    if not name.strip():
+        return "Formato: /grupo NOMBRE. Ejemplo: /grupo Viaje a Bariloche."
+    rows = table.query(KeyConditionExpression=Key("pk").eq(f"USER#{user_id}") & Key("sk").begins_with("GROUP#")).get("Items", [])
+    wanted = " ".join(name.split()).casefold()
+    matches = []
+    for row in rows:
+        group = get_item(f"GROUP#{row['group_id']}", "META", required=False)
+        if group and " ".join(str(group.get("name", "")).split()).casefold() == wanted:
+            matches.append(group)
+    if len(matches) != 1:
+        return "No encontré un grupo tuyo con ese nombre. Usá /grupos para ver los nombres." if not matches else "Tenés más de un grupo con ese nombre; renombrá uno en la web."
+    try:
+        table.put_item(Item={"pk": f"{channel.upper()}_GROUP#{chat_id}", "sk": "META", "entity": f"{channel}_group_link",
+                             "group_id": matches[0]["group_id"],
+                             "linked_by": user_id, "linked_at": now()},
+                        ConditionExpression="attribute_not_exists(pk)")
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return "Este chat ya está vinculado a un grupo de Divi."
+        raise
+    put_audit(user_id, "group_chat.linked", channel)
+    return f"✅ Chat vinculado al grupo «{matches[0].get('name', 'Grupo')}». Probá /saldo o /gasto 12500 Cena."
+
+
 def handle_group_bot_webhook(event: dict[str, Any]) -> dict[str, Any]:
     config = group_bot_config()
     expected = config.get("webhook_secret", "")
@@ -2270,65 +2367,34 @@ def handle_group_bot_webhook(event: dict[str, Any]) -> dict[str, Any]:
     telegram_id, chat_id = str(sender.get("id", "")), chat.get("id")
     if not telegram_id or not chat_id or not text:
         return response(200, {"ok": True})
-    command, *arguments = text.split()
-    command = command.split("@", 1)[0].lower()
-    if command in {"/start", "/help", "/ayuda"}:
-        reply = "👋 Divi Groups\n\n/vincular CODIGO: vincular tu cuenta\n/grupos: listar tus grupos\nEn un grupo: /saldo, /gastos y /gasto MONTO DESCRIPCION."
-    elif command == "/vincular" and arguments:
-        if chat.get("type") != "private":
-            reply = "Por seguridad, usá /vincular solo en un chat privado con el bot. No compartas códigos de vinculación."
-        else:
-            try:
-                result = claim_telegram_identity(arguments[0], telegram_id, str(sender.get("first_name") or ""))
-                reply = f"✅ Cuenta vinculada. Recuperaste {result['linked_groups']} grupo(s). Volvé a la web y actualizá Mis grupos."
-            except ApiError as exc:
-                reply = exc.message
-    elif command == "/grupos":
-        user_id = _group_bot_user(telegram_id)
-        if not user_id:
-            reply = "Vinculá primero tu cuenta desde un chat privado: /vincular CODIGO."
-        else:
-            rows = table.query(KeyConditionExpression=Key("pk").eq(f"USER#{user_id}") & Key("sk").begins_with("GROUP#")).get("Items", [])
-            names = [get_item(f"GROUP#{row['group_id']}", "META", required=False) for row in rows]
-            group_names = [str(group.get("name", "Grupo")) for group in names if group]
-            reply = "👥 Tus grupos:\n" + "\n".join(f"• {name}" for name in group_names) if group_names else "No tenés grupos vinculados todavía."
-    elif command in {"/saldo", "/gastos"}:
-        user_id = _group_bot_user(telegram_id)
-        group = _group_bot_chat_group(chat_id)
-        if not user_id:
-            reply = "Vinculá tu cuenta desde un chat privado con /vincular CODIGO."
-        elif not group:
-            reply = "Este chat no está vinculado a un grupo de Divi."
-        else:
-            try:
-                reply = _format_group_bot_settlements(group["group_id"], user_id) if command == "/saldo" else _format_recent_group_expenses(group["group_id"], user_id)
-            except ApiError as exc:
-                reply = exc.message
-    elif command == "/gasto":
-        user_id = _group_bot_user(telegram_id)
-        group = _group_bot_chat_group(chat_id)
-        detail = text.partition(" ")[2].strip().split(maxsplit=1)
-        if not user_id:
-            reply = "Vinculá tu cuenta desde un chat privado con /vincular CODIGO."
-        elif not group:
-            reply = "Este chat no está vinculado a un grupo de Divi."
-        elif len(detail) != 2:
-            reply = "Formato: /gasto MONTO DESCRIPCION. Ejemplo: /gasto 12500,50 Cena."
-        else:
-            try:
-                amount = _parse_group_amount(detail[0])
-                participants = sorted(_expense_member_ids(group["group_id"]))
-                create_expense(group["group_id"], user_id, {
-                    "amount": str(amount), "description": detail[1], "participants": participants,
-                    "split_method": "equal", "paid_by": user_id,
-                })
-                reply = f"✅ Gasto agregado: {detail[1]} · ${amount}. Dividido entre {len(participants)} integrantes."
-            except ApiError as exc:
-                reply = exc.message
-    else:
-        reply = "Comando no reconocido. Usá /ayuda para ver las opciones disponibles."
+    reply = group_bot_reply_text("telegram", telegram_id, chat_id, str(chat.get("type") or ""), text, str(sender.get("first_name") or ""))
     _group_bot_reply(int(chat_id), reply)
     return response(200, {"ok": True})
+
+
+def handle_whatsapp_webhook(event: dict[str, Any]) -> dict[str, Any]:
+    """Messages from the WhatsApp sidecar. It signs the body; the answer travels back in the response."""
+    secret = os.environ.get("DIVI_WHATSAPP_SHARED_SECRET", "")
+    headers = {str(key).lower(): value for key, value in (event.get("headers") or {}).items()}
+    raw = event.get("body") or ""
+    if event.get("isBase64Encoded"):
+        raw = base64.b64decode(raw).decode("utf-8", "replace")
+    expected = hmac.new(secret.encode(), raw.encode(), hashlib.sha256).hexdigest() if secret else ""
+    received = str(headers.get("x-webhook-signature") or "")
+    if not expected or not received or not hmac.compare_digest(expected, received):
+        raise ApiError(401, "Webhook no autorizado")
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        raise ApiError(400, "Mensaje inválido") from None
+    text = str(payload.get("text") or "").strip()
+    sender_id, chat_id = str(payload.get("sender_id") or ""), str(payload.get("chat_id") or "")
+    chat_type = "private" if payload.get("chat_type") == "private" else "group"
+    # Only commands get an answer, so the bot never interrupts a group conversation.
+    if not (sender_id and chat_id and text.startswith("/")):
+        return response(200, {"reply": ""})
+    reply = group_bot_reply_text("whatsapp", sender_id, chat_id, chat_type, text, str(payload.get("from_name") or ""))
+    return response(200, {"reply": reply})
 
 
 def route(event: dict[str, Any]) -> dict[str, Any]:
@@ -2355,6 +2421,8 @@ def route(event: dict[str, Any]) -> dict[str, Any]:
         return {'statusCode': 303, 'headers': {'location': location, 'cache-control': 'no-store'}, 'body': ''}
     if path == "/v1/group-bot/telegram" and method == "POST":
         return handle_group_bot_webhook(event)
+    if path == "/v1/group-bot/whatsapp" and method == "POST":
+        return handle_whatsapp_webhook(event)
     identity = principal(event)
     ensure_profile(identity)
     payload = parse_body(event) if method in {"POST", "PATCH", "PUT"} else {}

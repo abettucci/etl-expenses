@@ -1,3 +1,4 @@
+import unittest
 import time
 import json
 from unittest.mock import Mock, patch
@@ -74,3 +75,52 @@ class TelegramOnboardingTests(ApiBalanceTests):
                 self.api.claim_telegram_identity('SYNTHETIC', 'telegram-synthetic')
         self.assertEqual(raised.exception.status, 409)
         audit.assert_not_called()
+
+
+class WhatsAppBotTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from test_finance_balance import ApiBalanceTests
+        ApiBalanceTests.setUpClass()
+        cls.api = ApiBalanceTests.api
+
+    def signed(self, payload, secret='synthetic-secret', sign=True):
+        import hashlib, hmac
+        raw = json.dumps(payload)
+        headers = {'x-webhook-signature': hmac.new(secret.encode(), raw.encode(), hashlib.sha256).hexdigest()} if sign else {}
+        return {'headers': headers, 'body': raw}
+
+    def call(self, event, user=None, group=None):
+        with patch.dict(self.api.os.environ, {'DIVI_WHATSAPP_SHARED_SECRET': 'synthetic-secret'}), \
+                patch.object(self.api, '_group_bot_user', return_value=user), patch.object(self.api, '_group_bot_chat_group', return_value=group):
+            return self.api.handle_whatsapp_webhook(event)
+
+    def test_unsigned_or_wrongly_signed_messages_are_refused(self):
+        message = {'text': '/ayuda', 'sender_id': '5491100000000', 'chat_id': '5491100000000', 'chat_type': 'private'}
+        for event in (self.signed(message, sign=False), self.signed(message, secret='otra')):
+            with self.assertRaises(self.api.ApiError):
+                self.call(event)
+        with patch.dict(self.api.os.environ, {'DIVI_WHATSAPP_SHARED_SECRET': ''}), self.assertRaises(self.api.ApiError):
+            self.api.handle_whatsapp_webhook(self.signed(message, secret=''))
+
+    def test_commands_are_answered_in_the_response_and_chatter_is_ignored(self):
+        base = {'sender_id': '5491100000000', 'chat_id': '12345', 'chat_type': 'group', 'from_name': 'Ana'}
+        help_reply = json.loads(self.call(self.signed({**base, 'text': '/ayuda'}))['body'])['reply']
+        self.assertIn('/gasto', help_reply)
+        self.assertEqual(json.loads(self.call(self.signed({**base, 'text': 'hola a todos'}))['body']), {'reply': ''})
+
+    def test_an_unlinked_person_is_told_how_to_link_and_a_group_chat_never_claims_codes(self):
+        base = {'sender_id': '5491100000000', 'chat_id': '12345', 'from_name': 'Ana'}
+        reply = json.loads(self.call(self.signed({**base, 'chat_type': 'group', 'text': '/gasto 100 Cena'}))['body'])['reply']
+        self.assertIn('/vincular', reply)
+        with patch.object(self.api, 'claim_telegram_identity') as claim:
+            reply = json.loads(self.call(self.signed({**base, 'chat_type': 'group', 'text': '/vincular ABC'}))['body'])['reply']
+        claim.assert_not_called()
+        self.assertIn('privado', reply)
+
+    def test_private_link_uses_the_whatsapp_identity(self):
+        base = {'sender_id': '5491100000000', 'chat_id': '5491100000000', 'chat_type': 'private', 'from_name': 'Ana'}
+        with patch.object(self.api, 'claim_telegram_identity', return_value={'linked_groups': 0}) as claim:
+            self.call(self.signed({**base, 'text': '/vincular ABC'}))
+        self.assertEqual(claim.call_args.kwargs, {'channel': 'whatsapp'})
+        self.assertEqual(claim.call_args.args[:2], ('ABC', '5491100000000'))
