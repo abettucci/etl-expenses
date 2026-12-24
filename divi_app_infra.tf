@@ -117,6 +117,14 @@ variable "divi_group_bot_webhook_secret" {
   sensitive = true
 }
 
+# Shared with the WhatsApp sidecar (SHARED_SECRET there). The sidecar signs each
+# message with it; the API refuses anything unsigned. Empty keeps the route closed.
+variable "divi_whatsapp_shared_secret" {
+  type      = string
+  default   = ""
+  sensitive = true
+}
+
 locals {
   divi_google_enabled     = var.divi_google_client_id != "" && var.divi_google_client_secret != ""
   divi_identity_providers = local.divi_google_enabled ? ["COGNITO", "Google"] : ["COGNITO"]
@@ -419,6 +427,7 @@ resource "aws_lambda_function" "divi_app_api" {
       FRONTEND_ORIGIN                = var.divi_frontend_origin
       MP_SECRET_ARN                  = aws_secretsmanager_secret.divi_mercadopago.arn
       DIVI_GROUP_BOT_SECRET_ARN      = aws_secretsmanager_secret.divi_group_bot.arn
+      DIVI_WHATSAPP_SHARED_SECRET    = var.divi_whatsapp_shared_secret
       MP_WEBHOOK_BASE_URL            = aws_apigatewayv2_api.divi.api_endpoint
       FINANCE_FORECAST_ENABLED       = tostring(var.divi_finance_forecast_enabled)
       FINANCE_AGENT_FUNCTION_NAME    = aws_lambda_function.ai_agent.function_name
@@ -531,6 +540,14 @@ resource "aws_apigatewayv2_route" "divi_gmail_oauth_callback" {
 resource "aws_apigatewayv2_route" "divi_group_bot_telegram" {
   api_id             = aws_apigatewayv2_api.divi.id
   route_key          = "POST /v1/group-bot/telegram"
+  target             = "integrations/${aws_apigatewayv2_integration.divi.id}"
+  authorization_type = "NONE"
+}
+
+# Same idea for WhatsApp: the sidecar's HMAC signature is checked in the handler.
+resource "aws_apigatewayv2_route" "divi_group_bot_whatsapp" {
+  api_id             = aws_apigatewayv2_api.divi.id
+  route_key          = "POST /v1/group-bot/whatsapp"
   target             = "integrations/${aws_apigatewayv2_integration.divi.id}"
   authorization_type = "NONE"
 }
