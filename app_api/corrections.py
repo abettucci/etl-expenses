@@ -6,6 +6,7 @@ it, so they can be undone. The gastos_totales view applies them.
 from __future__ import annotations
 
 import re
+import unicodedata
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -44,6 +45,12 @@ def _amount(value: Any) -> float | None:
     return number
 
 
+def normalize_name(value: Any) -> str:
+    """Same as the loader: no accents, upper case, letters and digits only. Rules match on this text."""
+    text = unicodedata.normalize('NFKD', str(value or '').strip()).encode('ascii', 'ignore').decode('ascii')
+    return re.sub(r'[^A-Z0-9]+', '', text.upper())
+
+
 def _like(value: str) -> str:
     return '%' + value.lower().replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
 
@@ -69,7 +76,8 @@ def parse_search(params: dict[str, Any]) -> dict[str, Any]:
     direction = str(params.get('dir') or 'desc')
     if sort not in SORTS or direction not in ('asc', 'desc'):
         raise ValueError('El orden no es válido')
-    return {'q': _text(params.get('q'), 80, 'La búsqueda') or '', 'month': month, 'source': source,
+    starts = normalize_name(_text(params.get('starts'), 80, 'El comienzo del nombre'))
+    return {'q': _text(params.get('q'), 80, 'La búsqueda') or '', 'month': month, 'source': source, 'starts': starts,
             'missing': missing, 'offset': int(raw_offset), 'type': kind,
             'merchant': _text(params.get('merchant'), 80, 'El comercio') or '',
             'category': _text(params.get('category'), 60, 'La categoría') or '',
@@ -94,6 +102,9 @@ def search_query(*, project: str, dataset: str, view: str, mapping_table: str, u
     if filters['source']:
         where.append('source = @source')
         params.append(('source', 'STRING', filters['source']))
+    if filters['starts']:
+        where.append("STARTS_WITH(REGEXP_REPLACE(NORMALIZE(UPPER(raw_merchant), NFKD), r'[^A-Z0-9]+', ''), @starts)")
+        params.append(('starts', 'STRING', filters['starts']))
     if filters['type']:
         where.append('kind = @type')
         params.append(('type', 'STRING', filters['type']))

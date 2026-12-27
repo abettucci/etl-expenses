@@ -33,6 +33,13 @@ class SearchTests(unittest.TestCase):
         self.assertIn('ORDER BY ABS(amount) ASC, day DESC', sql)
         self.assertIn('ORDER BY day DESC', query()[0])
 
+    def test_name_prefix_is_compared_the_way_the_loader_does(self):
+        self.assertEqual(corrections.normalize_name(' Cabify  AR-1 é'), 'CABIFYAR1E')
+        sql, params = query(starts="cabify ar 'x")
+        self.assertIn('STARTS_WITH(', sql)
+        self.assertEqual(dict((n, v) for n, _, v in params)['starts'], 'CABIFYARX')
+        self.assertNotIn('cabify', sql.lower().replace('cabify', '', 0) if False else sql.replace('@starts', ''))
+
     def test_pending_filter_covers_missing_category_or_merchant(self):
         sql, _ = query(missing='any')
         self.assertIn("category = 'Sin categorizar' OR merchant = 'Sin comercio'", sql)

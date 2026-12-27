@@ -30,7 +30,7 @@ function EditModal({ rows, options, api, close, onSaved }: { rows: Row[]; option
   // A rule for future expenses needs one merchant text as it arrives from one source.
   const rule = rows.every(row => row.raw_merchant && row.raw_merchant === rows[0].raw_merchant && row.source === rows[0].source)
 
-  async function send(path: string, body: unknown, message: string, openBulk = false) {
+  async function send(path: string, body: unknown, message: string, openBulk = false, asRule = false) {
     setBusy(true); setError('')
     try {
       await api(path, 'POST', body)
@@ -39,13 +39,14 @@ function EditModal({ rows, options, api, close, onSaved }: { rows: Row[]; option
       }
       // After classifying a movement, offer to do the same with the other pending ones that look like it.
       const text = rows[0].raw_merchant || rows[0].merchant
-      onSaved(message, rule && (merchant.trim() || category.trim()) && text && text !== 'Sin comercio' ? { text, merchant: merchant.trim(), category: category.trim() } : undefined, openBulk); close()
+      onSaved(message, rule && (merchant.trim() || category.trim()) && text && text !== 'Sin comercio'
+        ? { text: asRule ? guessPrefix(text) : text, merchant: merchant.trim(), category: category.trim(), prefix: asRule } : undefined, openBulk); close()
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'No pudimos guardar.'); setBusy(false) }
   }
-  function save(event: FormEvent | null, openBulk = false) {
+  function save(event: FormEvent | null, openBulk = false, asRule = false) {
     event?.preventDefault()
     if (!merchant.trim() && !category.trim() && !type && !note.trim()) { setError('Completá al menos un campo.'); return }
-    void send('/v1/finance/corrections', { items, changes: { merchant, category, type, note } }, `${rows.length === 1 ? 'Movimiento corregido' : `${rows.length} movimientos corregidos`}.`, openBulk)
+    void send('/v1/finance/corrections', { items, changes: { merchant, category, type, note } }, `${rows.length === 1 ? 'Movimiento corregido' : `${rows.length} movimientos corregidos`}.`, openBulk, asRule)
   }
 
   return <Modal title={one ? 'Corregir movimiento' : `Corregir ${rows.length} movimientos`}
@@ -62,6 +63,7 @@ function EditModal({ rows, options, api, close, onSaved }: { rows: Row[]; option
         return typed && !(list as string[]).some(item => same(item, typed)) ? <p key={noun as string} className="alert-note">Al guardar se crea {noun as string} «{typed}».</p> : null
       })}
       {rule && <label className="member-check"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} disabled={!category.trim()} />Usar esta categoría también en los próximos gastos de «{rows[0].raw_merchant}»</label>}
+      {rule && merchant.trim() && rows[0].raw_merchant && <button type="button" className="outline bulk-offer" disabled={busy} onClick={() => save(null, true, true)}>Guardar y crear regla: nombres que empiezan con «{guessPrefix(rows[0].raw_merchant)}» → {merchant.trim()}</button>}
       {rule && (rows[0].raw_merchant || rows[0].merchant) !== 'Sin comercio' && <button type="button" className="outline bulk-offer" disabled={busy || (!merchant.trim() && !category.trim())} onClick={() => save(null, true)}>Guardar y mapear pendientes de «{rows[0].raw_merchant || rows[0].merchant}» en lote</button>}
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="modal-actions">
@@ -74,7 +76,11 @@ function EditModal({ rows, options, api, close, onSaved }: { rows: Row[]; option
   </Modal>
 }
 
-type Seed = { text: string; merchant: string; category: string }
+type Seed = { text: string; merchant: string; category: string; prefix?: boolean }
+// Matches how the loader reads names: no accents, upper case, letters and digits only.
+const normalizeName = (value: string) => value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, '')
+// "CABIFY AR 2618VG0MYDVS" -> "CABIFY AR": drop the trailing token that looks like a transaction id.
+const guessPrefix = (raw: string) => { const parts = raw.trim().split(/\s+/); const last = parts[parts.length - 1] ?? ''; return parts.length > 1 && /\d/.test(last) && last.length >= 5 ? parts.slice(0, -1).join(' ') : raw.trim() }
 type Candidate = { row: Row; merchant: string; category: string }
 type Applied = Candidate & { at: number }
 
@@ -92,7 +98,9 @@ function BulkModal({ seed, options, api, close, onDone }: { seed: Seed | null; o
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [capped, setCapped] = useState(false)
+  const [saveRule, setSaveRule] = useState(true)
   const stop = useRef(false)
+  const prefix = Boolean(seed?.prefix)
   const chosen = found.filter(item => !skip.has(id(item.row)))
 
   async function search(event: FormEvent) {
@@ -104,14 +112,16 @@ function BulkModal({ seed, options, api, close, onDone }: { seed: Seed | null; o
       const rows: Row[] = []
       let total = 0
       do {
-        const result: Result = await api(`/v1/finance/corrections?${new URLSearchParams({ q: text.trim(), missing: 'any', type: 'gasto', offset: String(rows.length) })}`)
+        const params: Record<string, string> = prefix ? { starts: text.trim(), type: 'gasto' } : { q: text.trim(), missing: 'any', type: 'gasto' }
+        const result: Result = await api(`/v1/finance/corrections?${new URLSearchParams({ ...params, offset: String(rows.length) })}`)
         total = result.total; rows.push(...result.rows)
         if (!result.rows.length) break
       } while (rows.length < total && rows.length < 500)
       setCapped(total > rows.length)
-      // Only what is missing gets filled in, and nothing already corrected by hand is touched.
+      // Pending mode only fills in what is missing. Prefix mode renames the merchant, whatever it was.
+      // Nothing already corrected by hand is touched.
       const list = rows.filter(row => !row.corrected).map(row => ({
-        row, merchant: merchant.trim() && row.merchant === 'Sin comercio' ? merchant.trim() : '',
+        row, merchant: merchant.trim() && (prefix ? row.merchant !== merchant.trim() : row.merchant === 'Sin comercio') ? merchant.trim() : '',
         category: category.trim() && row.category === 'Sin categorizar' ? category.trim() : '',
       })).filter(item => item.merchant || item.category)
       setFound(list); setSkip(new Set()); setPhase('review')
@@ -121,6 +131,14 @@ function BulkModal({ seed, options, api, close, onDone }: { seed: Seed | null; o
 
   async function run() {
     stop.current = false; setApplied([]); setFailed(''); setPhase('running')
+    if (prefix && saveRule && category.trim()) {
+      // The rule makes the loader apply the same name to the next movements; the list below fixes the existing ones.
+      try {
+        for (const flow of new Set(found.map(item => item.row.source))) {
+          await api('/v1/finance/merchant-mapping/save', 'POST', { flow, match_type: 'regex', match_value: `^${normalizeName(text)}`, raw_merchant: text.trim(), merchant: merchant.trim(), category: category.trim(), subcategory: null, source: 'manual' })
+        }
+      } catch (failure) { setFailed(failure instanceof Error ? `No pudimos guardar la regla: ${failure.message}` : 'No pudimos guardar la regla.'); setPhase('done'); return }
+    }
     const queue = [...chosen]
     while (queue.length && !stop.current) {
       // A few at a time with the same change; the list below fills in as each group is saved.
@@ -148,14 +166,15 @@ function BulkModal({ seed, options, api, close, onDone }: { seed: Seed | null; o
   const label = (item: Candidate) => [item.merchant && `${item.row.merchant} → ${item.merchant}`, item.category && `${item.row.category} → ${item.category}`].filter(Boolean).join(' · ')
   const progress = chosen.length ? Math.round(applied.length / chosen.length * 100) : 0
 
-  return <Modal title="Clasificar pendientes en lote" subtitle="Completa el comercio y la categoría de los movimientos sin clasificar que coincidan." close={phase === 'running' ? () => { stop.current = true } : close}>
+  return <Modal title={prefix ? 'Regla por comienzo del nombre' : 'Clasificar pendientes en lote'} subtitle={prefix ? 'Todos los movimientos cuyo nombre empiece igual pasan a llamarse como vos elijas.' : 'Completa el comercio y la categoría de los movimientos sin clasificar que coincidan.'} close={phase === 'running' ? () => { stop.current = true } : close}>
     {phase === 'form' && <form className="stack" onSubmit={event => void search(event)}>
-      <label>Movimientos pendientes que contengan<input value={text} onChange={e => setText(e.target.value)} placeholder="Ej. DISCO" maxLength={80} autoFocus /></label>
+      <label>{prefix ? 'Movimientos cuyo nombre empiece con' : 'Movimientos pendientes que contengan'}<input value={text} onChange={e => setText(e.target.value)} placeholder="Ej. DISCO" maxLength={80} autoFocus /></label>
       <label>Comercio<input list="bulk-merchants" value={merchant} onChange={e => setMerchant(e.target.value)} placeholder="Sin cambios" maxLength={120} /></label>
       <label>Categoría<input list="bulk-categories" value={category} onChange={e => setCategory(e.target.value)} placeholder="Sin cambios" maxLength={60} /></label>
       <datalist id="bulk-merchants">{options.merchants.map(value => <option key={value} value={value} />)}</datalist>
       <datalist id="bulk-categories">{options.categories.map(value => <option key={value} value={value} />)}</datalist>
-      <p className="alert-note">Primero ves la lista y elegís cuáles. Solo se completan los datos que faltan (sin comercio o sin categoría); lo que ya tiene valor no se toca.</p>
+      {prefix && <label className="member-check"><input type="checkbox" checked={saveRule && Boolean(category.trim())} disabled={!category.trim()} onChange={e => setSaveRule(e.target.checked)} />Guardar como regla para los próximos movimientos{category.trim() ? '' : ' (necesita una categoría)'}</label>}
+      <p className="alert-note">{prefix ? 'Primero ves la lista y elegís cuáles. Se cambia el nombre del comercio; la categoría solo donde falta. Lo corregido a mano no se toca.' : 'Primero ves la lista y elegís cuáles. Solo se completan los datos que faltan (sin comercio o sin categoría); lo que ya tiene valor no se toca.'}</p>
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="modal-actions"><button type="button" className="outline" onClick={close}>Cancelar</button><button type="submit" className="primary" disabled={busy}>{busy ? 'Buscando…' : 'Buscar pendientes'}</button></div>
     </form>}
@@ -164,7 +183,7 @@ function BulkModal({ seed, options, api, close, onDone }: { seed: Seed | null; o
       <ul className="bulk-list">{found.map(item => <li key={id(item.row)}><label><input type="checkbox" checked={!skip.has(id(item.row))}
         onChange={() => setSkip(current => { const next = new Set(current); if (next.has(id(item.row))) next.delete(id(item.row)); else next.add(id(item.row)); return next })} />
         <span><b>{item.row.raw_merchant || item.row.merchant}</b><small>{shortDate(item.row.date)} · {amountText(item.row)} · {label(item)}</small></span></label></li>)}
-        {found.length === 0 && <li className="data-empty">No hay pendientes con ese texto.</li>}</ul>
+        {found.length === 0 && <li className="data-empty">{prefix ? 'No hay movimientos que empiecen con ese texto.' : 'No hay pendientes con ese texto.'}</li>}</ul>
       <div className="modal-actions"><button type="button" className="outline" onClick={() => setPhase('form')}>Volver</button>
         <button type="button" className="primary" disabled={!chosen.length} onClick={() => void run()}>Corregir {chosen.length}</button></div>
     </div>}
