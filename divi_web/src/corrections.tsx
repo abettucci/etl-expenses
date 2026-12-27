@@ -17,7 +17,7 @@ const NO_FILTERS = { type: '', merchant: '', category: '', min: '', max: '' }
 const id = (row: Row) => `${row.source}|${row.key}|${row.amount}`
 const amountText = (row: Row) => row.currency === 'ARS' ? cash(Math.abs(row.amount)) : `${row.currency} ${Math.abs(row.amount).toLocaleString('es-AR', { maximumFractionDigits: 2 })}`
 
-function EditModal({ rows, options, api, close, onSaved }: { rows: Row[]; options: Options; api: Api; close: () => void; onSaved: (message: string) => void }) {
+function EditModal({ rows, options, api, close, onSaved }: { rows: Row[]; options: Options; api: Api; close: () => void; onSaved: (message: string, seed?: Seed) => void }) {
   const one = rows.length === 1 ? rows[0] : null
   const [merchant, setMerchant] = useState('')
   const [category, setCategory] = useState('')
@@ -37,7 +37,9 @@ function EditModal({ rows, options, api, close, onSaved }: { rows: Row[]; option
       if (remember && rule && category) {
         await api('/v1/finance/merchant-mapping/save', 'POST', { flow: rows[0].source, match_type: 'exact', raw_merchant: rows[0].raw_merchant, match_value: rows[0].raw_merchant, merchant: merchant || rows[0].merchant, category, subcategory: null, source: 'manual' })
       }
-      onSaved(message); close()
+      // After classifying a movement, offer to do the same with the other pending ones that look like it.
+      const text = rows[0].raw_merchant || rows[0].merchant
+      onSaved(message, rule && (merchant.trim() || category.trim()) && text && text !== 'Sin comercio' ? { text, merchant: merchant.trim(), category: category.trim() } : undefined); close()
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'No pudimos guardar.'); setBusy(false) }
   }
   function save(event: FormEvent) {
@@ -68,6 +70,115 @@ function EditModal({ rows, options, api, close, onSaved }: { rows: Row[]; option
         <button type="submit" className="primary" disabled={busy}>{busy ? 'Guardando…' : 'Guardar'}</button>
       </div>
     </form>
+  </Modal>
+}
+
+type Seed = { text: string; merchant: string; category: string }
+type Candidate = { row: Row; merchant: string; category: string }
+type Applied = Candidate & { at: number }
+
+// Applies one classification to every pending movement that matches a text, a few at a time,
+// showing each one as it is corrected, and ending with the list of what changed.
+function BulkModal({ seed, options, api, close, onDone }: { seed: Seed | null; options: Options; api: Api; close: () => void; onDone: () => void }) {
+  const [text, setText] = useState(seed?.text ?? '')
+  const [merchant, setMerchant] = useState(seed?.merchant ?? '')
+  const [category, setCategory] = useState(seed?.category ?? '')
+  const [phase, setPhase] = useState<'form' | 'review' | 'running' | 'done'>('form')
+  const [found, setFound] = useState<Candidate[]>([])
+  const [skip, setSkip] = useState<Set<string>>(new Set())
+  const [applied, setApplied] = useState<Applied[]>([])
+  const [failed, setFailed] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [capped, setCapped] = useState(false)
+  const stop = useRef(false)
+  const chosen = found.filter(item => !skip.has(id(item.row)))
+
+  async function search(event: FormEvent) {
+    event.preventDefault(); setError('')
+    if (!text.trim()) { setError('Escribí el texto que tienen en común, por ejemplo el nombre del comercio.'); return }
+    if (!merchant.trim() && !category.trim()) { setError('Completá el comercio, la categoría o las dos.'); return }
+    setBusy(true)
+    try {
+      const rows: Row[] = []
+      let total = 0
+      do {
+        const result: Result = await api(`/v1/finance/corrections?${new URLSearchParams({ q: text.trim(), missing: 'any', type: 'gasto', offset: String(rows.length) })}`)
+        total = result.total; rows.push(...result.rows)
+        if (!result.rows.length) break
+      } while (rows.length < total && rows.length < 500)
+      setCapped(total > rows.length)
+      // Only what is missing gets filled in, and nothing already corrected by hand is touched.
+      const list = rows.filter(row => !row.corrected).map(row => ({
+        row, merchant: merchant.trim() && row.merchant === 'Sin comercio' ? merchant.trim() : '',
+        category: category.trim() && row.category === 'Sin categorizar' ? category.trim() : '',
+      })).filter(item => item.merchant || item.category)
+      setFound(list); setSkip(new Set()); setPhase('review')
+    } catch (failure) { setError(failure instanceof Error ? failure.message : 'No pudimos buscar.') }
+    finally { setBusy(false) }
+  }
+
+  async function run() {
+    stop.current = false; setApplied([]); setFailed(''); setPhase('running')
+    const queue = [...chosen]
+    while (queue.length && !stop.current) {
+      // A few at a time with the same change; the list below fills in as each group is saved.
+      const first = queue[0]
+      const group = queue.filter(item => item.merchant === first.merchant && item.category === first.category).slice(0, 5)
+      try {
+        await api('/v1/finance/corrections', 'POST', { items: group.map(item => ({ source: item.row.source, key: item.row.key })), changes: { merchant: first.merchant, category: first.category } })
+      } catch (failure) { setFailed(failure instanceof Error ? failure.message : 'No pudimos seguir.'); break }
+      for (const item of group) { queue.splice(queue.indexOf(item), 1); setApplied(current => [...current, { ...item, at: Date.now() }]); await new Promise(resolve => setTimeout(resolve, 120)) }
+    }
+    setPhase('done'); onDone()
+  }
+
+  async function undo() {
+    setBusy(true); setError('')
+    try {
+      for (let index = 0; index < applied.length; index += 100) {
+        await api('/v1/finance/corrections/revert', 'POST', { items: applied.slice(index, index + 100).map(item => ({ source: item.row.source, key: item.row.key })) })
+      }
+      setApplied([]); setFailed(''); onDone(); close()
+    } catch (failure) { setError(failure instanceof Error ? failure.message : 'No pudimos deshacer.') }
+    finally { setBusy(false) }
+  }
+
+  const label = (item: Candidate) => [item.merchant && `${item.row.merchant} → ${item.merchant}`, item.category && `${item.row.category} → ${item.category}`].filter(Boolean).join(' · ')
+  const progress = chosen.length ? Math.round(applied.length / chosen.length * 100) : 0
+
+  return <Modal title="Clasificar pendientes en lote" subtitle="Completa el comercio y la categoría de los movimientos sin clasificar que coincidan." close={phase === 'running' ? () => { stop.current = true } : close}>
+    {phase === 'form' && <form className="stack" onSubmit={event => void search(event)}>
+      <label>Movimientos pendientes que contengan<input value={text} onChange={e => setText(e.target.value)} placeholder="Ej. DISCO" maxLength={80} autoFocus /></label>
+      <label>Comercio<input list="bulk-merchants" value={merchant} onChange={e => setMerchant(e.target.value)} placeholder="Sin cambios" maxLength={120} /></label>
+      <label>Categoría<input list="bulk-categories" value={category} onChange={e => setCategory(e.target.value)} placeholder="Sin cambios" maxLength={60} /></label>
+      <datalist id="bulk-merchants">{options.merchants.map(value => <option key={value} value={value} />)}</datalist>
+      <datalist id="bulk-categories">{options.categories.map(value => <option key={value} value={value} />)}</datalist>
+      <p className="alert-note">Primero ves la lista y elegís cuáles. Solo se completan los datos que faltan (sin comercio o sin categoría); lo que ya tiene valor no se toca.</p>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <div className="modal-actions"><button type="button" className="outline" onClick={close}>Cancelar</button><button type="submit" className="primary" disabled={busy}>{busy ? 'Buscando…' : 'Buscar pendientes'}</button></div>
+    </form>}
+    {phase === 'review' && <div className="stack">
+      <p><b>{chosen.length}</b> de {found.length} movimientos se van a corregir{capped ? ' (mostramos los primeros 500; podés repetirlo para el resto)' : ''}.</p>
+      <ul className="bulk-list">{found.map(item => <li key={id(item.row)}><label><input type="checkbox" checked={!skip.has(id(item.row))}
+        onChange={() => setSkip(current => { const next = new Set(current); if (next.has(id(item.row))) next.delete(id(item.row)); else next.add(id(item.row)); return next })} />
+        <span><b>{item.row.raw_merchant || item.row.merchant}</b><small>{shortDate(item.row.date)} · {amountText(item.row)} · {label(item)}</small></span></label></li>)}
+        {found.length === 0 && <li className="data-empty">No hay pendientes con ese texto.</li>}</ul>
+      <div className="modal-actions"><button type="button" className="outline" onClick={() => setPhase('form')}>Volver</button>
+        <button type="button" className="primary" disabled={!chosen.length} onClick={() => void run()}>Corregir {chosen.length}</button></div>
+    </div>}
+    {(phase === 'running' || phase === 'done') && <div className="stack">
+      <div className="bulk-bar" role="progressbar" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${progress}%` }} /></div>
+      <p role="status">{phase === 'running' ? `Corrigiendo… ${applied.length} de ${chosen.length}` : `Se corrigieron ${applied.length} de ${chosen.length} movimientos.`}</p>
+      {failed && <p className="form-error" role="alert">{failed} Se frenó; lo anterior quedó guardado.</p>}
+      <ul className="bulk-list done">{applied.map(item => <li key={id(item.row)}><span>✓</span><span><b>{item.row.raw_merchant || item.row.merchant}</b><small>{shortDate(item.row.date)} · {amountText(item.row)} · {label(item)}</small></span></li>)}</ul>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <div className="modal-actions">
+        {phase === 'running' ? <button type="button" className="outline" onClick={() => { stop.current = true }}>Detener</button>
+          : <>{applied.length > 0 && <button type="button" className="text-link" disabled={busy} onClick={() => void undo()}>{busy ? 'Deshaciendo…' : 'Deshacer todo'}</button>}
+            <button type="button" className="primary" onClick={close}>Listo</button></>}
+      </div>
+    </div>}
   </Modal>
 }
 
@@ -128,6 +239,8 @@ export function Corrections({ authenticated, api, onLogin }: { authenticated: bo
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [creating, setCreating] = useState<Kind | null>(null)
+  const [bulk, setBulk] = useState<{ seed: Seed | null } | null>(null)
+  const [offer, setOffer] = useState<Seed | null>(null)
   const [catalog, setCatalog] = useState(0)
   const [loading, setLoading] = useState(false)
   const [reload, setReload] = useState(0)
@@ -170,6 +283,7 @@ export function Corrections({ authenticated, api, onLogin }: { authenticated: bo
     <div className="page-actions">
       <button type="button" className="outline" onClick={() => setCreating('category')}>Nueva categoría</button>
       <button type="button" className="outline" onClick={() => setCreating('merchant')}>Nuevo comercio</button>
+      <button type="button" className="outline" onClick={() => setBulk({ seed: null })}>Clasificar pendientes en lote</button>
     </div>
     <div className="data-filters">
       <label className="data-field wide-field"><span>Buscar</span><input type="search" value={q} onChange={e => filter(setQ)(e.target.value)} placeholder="Comercio, categoría, producto, nota o importe" maxLength={80} /></label>
@@ -179,7 +293,7 @@ export function Corrections({ authenticated, api, onLogin }: { authenticated: bo
         {([['', 'Todos'], ['categoria', 'Sin categoría'], ['comercio', 'Sin comercio']] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={missing === value} onClick={() => filter(setMissing)(value)}>{label}</button>)}
       </div>
     </div>
-    {notice && <p className="alert-message" role="status">{notice}</p>}
+    {notice && <p className="alert-message" role="status">{notice}{offer && <> <button type="button" className="text-link" onClick={() => { setBulk({ seed: offer }); setOffer(null) }}>Aplicar a otros pendientes que se parezcan a «{offer.text}»</button></>}</p>}
     {error && <p className="balance-error" role="alert">{error}<button className="outline" onClick={() => setReload(n => n + 1)}>Reintentar</button></p>}
     <section className="data-card" aria-busy={loading}>
       <div className="data-toolbar">
@@ -209,7 +323,8 @@ export function Corrections({ authenticated, api, onLogin }: { authenticated: bo
       {result && result.total > result.page && <div className="data-pager"><span>{result.offset + 1}–{result.offset + rows.length} de {result.total.toLocaleString('es-AR')}</span>
         <div><button className="outline" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - result.page))}>Anterior</button><button className="outline" disabled={offset + result.page >= result.total} onClick={() => setOffset(offset + result.page)}>Siguiente</button></div></div>}
     </section>
+    {bulk && <BulkModal seed={bulk.seed} options={options} api={api} close={() => setBulk(null)} onDone={() => setReload(n => n + 1)} />}
     {creating && <CreateModal start={creating} options={options} api={api} close={() => setCreating(null)} onChanged={() => setCatalog(n => n + 1)} />}
-    {editing && <EditModal rows={editing} options={options} api={api} close={() => setEditing(null)} onSaved={message => { setNotice(message); setPicked(new Map()); setReload(n => n + 1) }} />}
+    {editing && <EditModal rows={editing} options={options} api={api} close={() => setEditing(null)} onSaved={(message, seed) => { setNotice(message); setOffer(seed ?? null); setPicked(new Map()); setReload(n => n + 1) }} />}
   </div>
 }

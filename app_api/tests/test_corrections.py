@@ -33,6 +33,10 @@ class SearchTests(unittest.TestCase):
         self.assertIn('ORDER BY ABS(amount) ASC, day DESC', sql)
         self.assertIn('ORDER BY day DESC', query()[0])
 
+    def test_pending_filter_covers_missing_category_or_merchant(self):
+        sql, _ = query(missing='any')
+        self.assertIn("category = 'Sin categorizar' OR merchant = 'Sin comercio'", sql)
+
     def test_bad_filters_are_refused(self):
         for params in ({'month': '2026-13'}, {'source': 'x'}, {'missing': 'todo'}, {'offset': '-1'}, {'type': 'regalo'},
                        {'min_amount': 'mucho'}, {'sort': 'amount; DROP TABLE x'}, {'dir': 'up'}):

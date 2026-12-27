@@ -162,7 +162,7 @@ export function handle(path, method, query, body) {
     const all = txRows.slice(0, 40).map((r, i) => ({ source: r.extraido_de, key: `k${i}`, date: r.fecha.slice(0, 10), merchant: i % 5 === 2 ? 'Sin comercio' : r.comercio, raw_merchant: i % 5 === 2 ? '' : r.comercio.toUpperCase(), category: i % 4 === 1 ? 'Sin categorizar' : r.categoria, product: r.producto, note: '', amount: r.monto_total, currency: r.divisa, type: r.tipo_movimiento, corrected: i === 3, gross: i === 0 ? 693000 : r.monto_total, reimbursed: i === 0 ? 462000 : 0 }))
     const has = (value, part) => !part || value.toLowerCase().includes(part.toLowerCase())
     const min = parseFloat(query?.get('min_amount')), max = parseFloat(query?.get('max_amount'))
-    const rows = all.filter(r => (!q || `${r.merchant} ${r.category}`.toLowerCase().includes(q)) && (missing !== 'categoria' || r.category === 'Sin categorizar') && (missing !== 'comercio' || r.merchant === 'Sin comercio')
+    const rows = all.filter(r => (!q || `${r.merchant} ${r.category}`.toLowerCase().includes(q)) && (missing !== 'categoria' || r.category === 'Sin categorizar') && (missing !== 'comercio' || r.merchant === 'Sin comercio') && (missing !== 'any' || r.category === 'Sin categorizar' || r.merchant === 'Sin comercio')
       && (!query?.get('type') || r.type === query.get('type')) && has(r.merchant, query?.get('merchant')) && has(r.category, query?.get('category'))
       && !(Math.abs(r.amount) < min) && !(Math.abs(r.amount) > max))
     const by = { date: r => r.date, merchant: r => r.merchant.toLowerCase(), category: r => r.category.toLowerCase(), amount: r => Math.abs(r.amount), type: r => r.type, source: r => r.source }[query?.get('sort') || 'date']

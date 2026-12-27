@@ -351,3 +351,9 @@ label.mapping-search{flex-direction:row;align-items:center}
 .refund-list button:hover{border-color:var(--accent)}.refund-list small,.refund-picked small{display:block;color:var(--muted)}
 .refund-picked{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0;padding:10px 12px;background:var(--sunken);border-radius:8px}
 .refund-net{margin:0;font-variant-numeric:tabular-nums}.fix-table .num small{display:block;color:var(--muted);font-size:11.5px}
+.bulk-list{list-style:none;margin:0;padding:0;max-height:300px;overflow:auto;display:grid;gap:2px}
+.bulk-list li{padding:6px 4px;border-bottom:1px solid var(--line)}.bulk-list label{display:flex;gap:10px;align-items:flex-start;cursor:pointer}
+.bulk-list small{display:block;color:var(--muted)}.bulk-list.done li{display:flex;gap:10px;align-items:flex-start;animation:bulk-in .25s ease}
+.bulk-list.done li>span:first-child{color:var(--s2);font-weight:700}
+.bulk-bar{height:8px;border-radius:99px;background:var(--sunken);overflow:hidden}.bulk-bar i{display:block;height:100%;background:var(--accent);transition:width .25s}
+@keyframes bulk-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
