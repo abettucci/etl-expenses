@@ -57,7 +57,7 @@ def parse_search(params: dict[str, Any]) -> dict[str, Any]:
     if source and source not in SOURCES:
         raise ValueError('La fuente no es válida')
     missing = str(params.get('missing') or '')
-    if missing not in ('', 'categoria', 'comercio'):
+    if missing not in ('', 'categoria', 'comercio', 'any'):
         raise ValueError('El filtro no es válido')
     raw_offset = str(params.get('offset') or '0')
     if not raw_offset.isdigit() or int(raw_offset) > 100000:
@@ -107,6 +107,8 @@ def search_query(*, project: str, dataset: str, view: str, mapping_table: str, u
     if filters['max_amount'] is not None:
         where.append('ABS(amount) <= @max_amount')
         params.append(('max_amount', 'FLOAT64', filters['max_amount']))
+    if filters['missing'] == 'any':
+        where.append("(category = 'Sin categorizar' OR merchant = 'Sin comercio')")
     if filters['missing'] == 'categoria':
         where.append("category = 'Sin categorizar'")
     if filters['missing'] == 'comercio':
