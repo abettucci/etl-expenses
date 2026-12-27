@@ -357,3 +357,4 @@ label.mapping-search{flex-direction:row;align-items:center}
 .bulk-list.done li>span:first-child{color:var(--s2);font-weight:700}
 .bulk-bar{height:8px;border-radius:99px;background:var(--sunken);overflow:hidden}.bulk-bar i{display:block;height:100%;background:var(--accent);transition:width .25s}
 @keyframes bulk-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+.bulk-offer{width:100%;justify-content:center}
