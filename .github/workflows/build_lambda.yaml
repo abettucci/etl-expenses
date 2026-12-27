@@ -49,7 +49,7 @@ env:
   TF_VAR_GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY }}
   TF_VAR_divi_group_bot_token: ${{ secrets.DIVI_GROUP_BOT_TOKEN }}
   TF_VAR_divi_group_bot_webhook_secret: ${{ secrets.DIVI_GROUP_BOT_WEBHOOK_SECRET }}
-  TF_VAR_divi_whatsapp_shared_secret: ${{ secrets.WHATSAPP_SHARED_SECRET }}
+  TF_VAR_divi_whatsapp_shared_secret: ${{ secrets.WAWEB_SHARED_SECRET }}
 
 jobs:
   build-lambda-images:

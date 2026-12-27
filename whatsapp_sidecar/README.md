@@ -20,8 +20,8 @@ No guarda gastos ni mensajes: la sesión de WhatsApp vive en el volumen `/data/w
 
 | Variable | Valor |
 |---|---|
-| `BACKEND_URL` | URL base de la API de Divi, sin `/v1` (la del API Gateway `divi`) |
-| `SHARED_SECRET` | El mismo valor que el secreto de GitHub `WHATSAPP_SHARED_SECRET` |
+| `BACKEND_URL` | `https://308jvhhj9f.execute-api.us-east-2.amazonaws.com` (el nombre viejo `GO_BACKEND_URL` también sirve) |
+| `SHARED_SECRET` | El mismo valor que el secreto de GitHub `WAWEB_SHARED_SECRET` |
 | `ALLOW_GROUPS` | `true` (por defecto) |
 
 Servicio de Railway: repositorio `etl-expenses`, **Root Directory** `whatsapp_sidecar`, volumen montado en `/data`.
