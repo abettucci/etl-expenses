@@ -169,25 +169,41 @@ propias AS (
 )
 
 SELECT
-  b.* REPLACE (
+  r.* EXCEPT (tipo_final, bruto, td_comercio, td_categoria, td_reintegro, td_detalles, td_actualizado, td_actualizado_por) REPLACE (
     -- Lo corregido a mano (transaction_details) manda sobre lo que se leyó.
-    COALESCE(td.comercio, b.comercio) AS comercio,
-    COALESCE(td.categoria, b.categoria) AS categoria,
+    COALESCE(r.td_comercio, r.comercio) AS comercio,
+    COALESCE(r.td_categoria, r.categoria) AS categoria,
     -- Only spending stays positive, so every sum of positive amounts is a sum of expenses.
-    IF(COALESCE(td.tipo_movimiento, IF(p.transaction_key IS NULL, b.tipo_movimiento, 'transferencia propia')) = 'gasto',
-       -- A refund stays negative; only a row corrected into an expense is turned positive.
-       IF(b.tipo_movimiento = 'gasto', b.monto_total, ABS(b.monto_total)), -ABS(b.monto_total)) AS monto_total,
-    COALESCE(td.tipo_movimiento, IF(p.transaction_key IS NULL, b.tipo_movimiento, 'transferencia propia')) AS tipo_movimiento
+    -- Lo que te devolvieron (reintegro) baja el gasto; un reintegro nunca lo deja negativo.
+    IF(r.tipo_final = 'gasto',
+       IF(r.bruto > 0, GREATEST(r.bruto - IFNULL(r.td_reintegro, 0), 0), r.bruto),
+       -ABS(r.monto_total)) AS monto_total,
+    r.tipo_final AS tipo_movimiento
   ),
-  td.comercio AS comercio_manual,
-  td.categoria AS categoria_manual,
-  td.detalles,
-  td.updated_at AS detalles_actualizado_en,
-  td.updated_by AS detalles_actualizado_por,
-  CURRENT_TIMESTAMP() AS actualizado_en
-FROM base b
-LEFT JOIN propias p
-  ON b.extraido_de = 'bank_transfers' AND p.transaction_key = b.transaction_key
-LEFT JOIN hazel-pillar-400222.PRD.transaction_details td
-  ON td.extraido_de = b.extraido_de
-  AND td.transaction_key = b.transaction_key;
+  r.td_comercio AS comercio_manual,
+  r.td_categoria AS categoria_manual,
+  r.td_detalles AS detalles,
+  r.td_actualizado AS detalles_actualizado_en,
+  r.td_actualizado_por AS detalles_actualizado_por,
+  CURRENT_TIMESTAMP() AS actualizado_en,
+  IF(r.tipo_final = 'gasto', r.bruto, NULL) AS monto_bruto,
+  r.td_reintegro AS reintegro
+FROM (
+  SELECT
+    b.*,
+    COALESCE(td.tipo_movimiento, IF(p.transaction_key IS NULL, b.tipo_movimiento, 'transferencia propia')) AS tipo_final,
+    -- A refund stays negative; only a row corrected into an expense is turned positive.
+    IF(b.tipo_movimiento = 'gasto', b.monto_total, ABS(b.monto_total)) AS bruto,
+    td.comercio AS td_comercio,
+    td.categoria AS td_categoria,
+    td.reintegro AS td_reintegro,
+    td.detalles AS td_detalles,
+    td.updated_at AS td_actualizado,
+    td.updated_by AS td_actualizado_por
+  FROM base b
+  LEFT JOIN propias p
+    ON b.extraido_de = 'bank_transfers' AND p.transaction_key = b.transaction_key
+  LEFT JOIN hazel-pillar-400222.PRD.transaction_details td
+    ON td.extraido_de = b.extraido_de
+    AND td.transaction_key = b.transaction_key
+) r;

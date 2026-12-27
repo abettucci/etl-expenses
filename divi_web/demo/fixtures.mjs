@@ -159,7 +159,7 @@ export function handle(path, method, query, body) {
   if (route === 'GET /v1/finance/comparisons') return comparisons
   if (route === 'GET /v1/finance/corrections') {
     const q = (query?.get('q') || '').toLowerCase(), missing = query?.get('missing')
-    const all = txRows.slice(0, 40).map((r, i) => ({ source: r.extraido_de, key: `k${i}`, date: r.fecha.slice(0, 10), merchant: i % 5 === 2 ? 'Sin comercio' : r.comercio, raw_merchant: i % 5 === 2 ? '' : r.comercio.toUpperCase(), category: i % 4 === 1 ? 'Sin categorizar' : r.categoria, product: r.producto, note: '', amount: r.monto_total, currency: r.divisa, type: r.tipo_movimiento, corrected: i === 3 }))
+    const all = txRows.slice(0, 40).map((r, i) => ({ source: r.extraido_de, key: `k${i}`, date: r.fecha.slice(0, 10), merchant: i % 5 === 2 ? 'Sin comercio' : r.comercio, raw_merchant: i % 5 === 2 ? '' : r.comercio.toUpperCase(), category: i % 4 === 1 ? 'Sin categorizar' : r.categoria, product: r.producto, note: '', amount: r.monto_total, currency: r.divisa, type: r.tipo_movimiento, corrected: i === 3, gross: i === 0 ? 693000 : r.monto_total, reimbursed: i === 0 ? 462000 : 0 }))
     const has = (value, part) => !part || value.toLowerCase().includes(part.toLowerCase())
     const min = parseFloat(query?.get('min_amount')), max = parseFloat(query?.get('max_amount'))
     const rows = all.filter(r => (!q || `${r.merchant} ${r.category}`.toLowerCase().includes(q)) && (missing !== 'categoria' || r.category === 'Sin categorizar') && (missing !== 'comercio' || r.merchant === 'Sin comercio')
@@ -169,6 +169,7 @@ export function handle(path, method, query, body) {
     rows.sort((a, b) => (by(a) > by(b) ? 1 : by(a) < by(b) ? -1 : 0) * (query?.get('dir') === 'asc' ? 1 : -1))
     return { rows, total: rows.length, offset: 0, page: 100 }
   }
+  if (route === 'POST /v1/finance/corrections/reimbursement') return { gross: 693000, reimbursed: Number(body?.amount) || 0, net: 693000 - (Number(body?.amount) || 0), currency: 'ARS' }
   if (route.startsWith('POST /v1/finance/corrections')) return { updated: 1 }
   if (route === 'GET /v1/finance/expenses/detail') {
     const month = query?.get('to') || '2026-11'

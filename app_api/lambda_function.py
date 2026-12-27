@@ -641,7 +641,9 @@ def corrections_search(identity: dict[str, str], params: dict[str, Any]) -> dict
                           "date": r["day"].isoformat() if isinstance(r["day"], date) else str(r["day"] or "")[:10],
                           "merchant": r["merchant"], "raw_merchant": r["raw_merchant"], "category": r["category"],
                           "product": r["product"] or "", "note": r["note"] or "", "amount": float(r["amount"] or 0),
-                          "currency": r["currency"], "type": r["kind"], "corrected": bool(r["corrected"])} for r in rows],
+                          "currency": r["currency"], "type": r["kind"], "corrected": bool(r["corrected"]),
+                          "gross": float(r["gross"]) if r.get("gross") is not None else None,
+                          "reimbursed": float(r["reimbursed"]) if r.get("reimbursed") else 0.0} for r in rows],
                 "total": int(rows[0]["total"]) if rows else 0, "offset": filters["offset"], "page": corrections.PAGE}
     return _data_call(identity, "corrections", build)
 
@@ -668,6 +670,27 @@ def corrections_save(identity: dict[str, str], payload: Any, *, revert: bool = F
         put_audit(identity["user_id"], "finance.corrections.reverted" if revert else "finance.corrections.saved", str(len(items)))
         return {"updated": len(items)}
     return _data_call(identity, "corrections_save", build)
+
+
+def corrections_reimburse(identity: dict[str, str], payload: Any) -> dict[str, Any]:
+    """Money that came back from an expense lowers that expense; it is not income."""
+    def build(client, bigquery):
+        source, key, amount, note = corrections.parse_reimbursement(payload)
+        found = _run_bigquery(client, bigquery, corrections.gross_query(FORECAST_GCP_PROJECT_ID, FORECAST_BQ_DATASET, FORECAST_GASTOS_VIEW),
+                              [("source", "STRING", source), ("key", "STRING", key)])
+        info = found[0] if found else {}
+        gross = float(info["gross"]) if info.get("gross") is not None else None
+        if gross is None or not int(info.get("lines") or 0):
+            raise ApiError(404, "No encontramos ese gasto")
+        if int(info["lines"]) != 1:
+            raise ApiError(400, "Ese movimiento tiene varias líneas y no se puede netear en conjunto")
+        if amount > gross:
+            raise ApiError(400, "Lo que te devolvieron no puede superar el gasto")
+        _run_bigquery(client, bigquery, corrections.reimbursement_query(FORECAST_GCP_PROJECT_ID, FORECAST_BQ_DATASET),
+                      [("source", "STRING", source), ("key", "STRING", key), ("amount", "FLOAT64", amount), ("note", "STRING", note)])
+        put_audit(identity["user_id"], "finance.reimbursement.saved", source)
+        return {"gross": gross, "reimbursed": amount, "net": round(gross - amount, 2), "currency": info.get("currency")}
+    return _data_call(identity, "reimbursement", build)
 
 
 def finance_comparisons(identity: dict[str, str], params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -2498,6 +2521,8 @@ def route(event: dict[str, Any]) -> dict[str, Any]:
         return response(200, corrections_search(identity, event.get("queryStringParameters") or {}))
     if path == "/v1/finance/corrections" and method == "POST":
         return response(200, corrections_save(identity, payload))
+    if path == "/v1/finance/corrections/reimbursement" and method == "POST":
+        return response(200, corrections_reimburse(identity, payload))
     if path == "/v1/finance/corrections/revert" and method == "POST":
         return response(200, corrections_save(identity, payload, revert=True))
     if path == "/v1/finance/catalog" and method == "POST":

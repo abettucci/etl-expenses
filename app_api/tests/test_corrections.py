@@ -59,5 +59,29 @@ class ChangeTests(unittest.TestCase):
                 self.assertNotIn(table, sql)
 
 
+class ReimbursementTests(unittest.TestCase):
+    def test_amount_and_target_are_validated(self):
+        self.assertEqual(corrections.parse_reimbursement({'source': 'bank_payments', 'key': 'k', 'amount': '462000.50', 'note': ' efectivo '}),
+                         ('bank_payments', 'k', 462000.5, 'efectivo'))
+        self.assertEqual(corrections.parse_reimbursement({'source': 'bank_payments', 'key': 'k', 'amount': 0})[2], 0.0)
+        for payload in ({}, {'source': 'x', 'key': 'k', 'amount': 1}, {'source': 'mp_data', 'key': 'k'},
+                        {'source': 'mp_data', 'key': 'k', 'amount': -5}, {'source': 'mp_data', 'key': 'k', 'amount': '1,5'},
+                        {'source': 'mp_data', 'key': 'k', 'amount': '12.345'}, {'source': 'mp_data', 'key': 'k', 'amount': 'NaN'},
+                        {'source': 'mp_data', 'key': 'k', 'amount': True}):
+            with self.assertRaises(ValueError, msg=payload):
+                corrections.parse_reimbursement(payload)
+
+    def test_queries_use_parameters_and_only_touch_transaction_details(self):
+        merge = corrections.reimbursement_query('demo-project', 'PRD')
+        self.assertIn('.PRD.transaction_details`', merge)
+        for name in ('@source', '@key', '@amount', '@note'):
+            self.assertIn(name, merge)
+        for table in ('mp_data`', 'bank_payments`', 'gastos_totales`'):
+            self.assertNotIn(table, merge)
+        self.assertIn('@key', corrections.gross_query('demo-project', 'PRD', 'gastos_totales'))
+        with self.assertRaises(ValueError):
+            corrections.gross_query('demo-project', 'PRD', 'x`; DROP')
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react'
 import { cash, Modal, PageHead, shortDate } from './ui'
 
 type Api = (path: string, method?: string, body?: unknown) => Promise<any>
-type Row = { source: string; key: string; date: string; merchant: string; raw_merchant: string; category: string; product: string; note: string; amount: number; currency: string; type: string; corrected: boolean }
+type Row = { source: string; key: string; date: string; merchant: string; raw_merchant: string; category: string; product: string; note: string; amount: number; currency: string; type: string; corrected: boolean; gross?: number | null; reimbursed?: number }
 type Result = { rows: Row[]; total: number; offset: number; page: number }
 type Options = { merchants: string[]; categories: string[]; custom?: { merchants: string[]; categories: string[] } }
 type Kind = 'category' | 'merchant'
@@ -62,6 +62,7 @@ function EditModal({ rows, options, api, close, onSaved }: { rows: Row[]; option
       {rule && <label className="member-check"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} disabled={!category.trim()} />Usar esta categoría también en los próximos gastos de «{rows[0].raw_merchant}»</label>}
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="modal-actions">
+        {one && one.reimbursed ? <button type="button" className="text-link" disabled={busy} onClick={() => void send('/v1/finance/corrections/reimbursement', { source: one.source, key: one.key, amount: 0 }, 'Reintegro quitado.')}>Quitar reintegro</button> : null}
         {rows.some(row => row.corrected) && <button type="button" className="text-link" disabled={busy} onClick={() => void send('/v1/finance/corrections/revert', { items }, 'Corrección deshecha.')}>Deshacer corrección</button>}
         <button type="button" className="outline" onClick={close}>Cancelar</button>
         <button type="submit" className="primary" disabled={busy}>{busy ? 'Guardando…' : 'Guardar'}</button>
@@ -201,8 +202,8 @@ export function Corrections({ authenticated, api, onLogin }: { authenticated: bo
         <tbody>{rows.map(row => <tr key={id(row)} className="clickable" onDoubleClick={() => setEditing([row])}>
           <td><input type="checkbox" aria-label={`Seleccionar ${row.merchant}`} checked={picked.has(id(row))} onChange={() => toggle(row)} /></td>
           <td>{shortDate(row.date)} {row.date.slice(0, 4)}</td>
-          <td className="detail-merchant">{row.merchant}{row.corrected && <span className="pill">corregido</span>}{(row.product || row.note) && <small>{[row.product, row.note].filter(Boolean).join(' · ')}</small>}</td>
-          <td>{row.category}</td><td className="num">{amountText(row)}</td><td>{row.type}</td><td>{SOURCE_NAMES[row.source] ?? row.source}</td>
+          <td className="detail-merchant">{row.merchant}{row.corrected && <span className="pill">corregido</span>}{row.reimbursed ? <span className="pill">reintegro</span> : null}{(row.product || row.note) && <small>{[row.product, row.note].filter(Boolean).join(' · ')}</small>}</td>
+          <td>{row.category}</td><td className="num">{amountText(row)}{row.reimbursed && row.gross ? <small>de {amountText({ ...row, amount: row.gross })}</small> : null}</td><td>{row.type}</td><td>{SOURCE_NAMES[row.source] ?? row.source}</td>
           <td><button className="text-link" onClick={() => setEditing([row])}>Editar</button></td></tr>)}</tbody></table></div>
       {result && rows.length === 0 && <p className="data-empty">No hay movimientos con esos filtros.</p>}
       {result && result.total > result.page && <div className="data-pager"><span>{result.offset + 1}–{result.offset + rows.length} de {result.total.toLocaleString('es-AR')}</span>
