@@ -2289,6 +2289,9 @@ GROUP_BOT_HELP = ("👋 Divi Groups\n\n/vincular CODIGO: vincular tu cuenta (en 
                   "En un grupo: /grupo NOMBRE para vincularlo, y luego /saldo, /gastos y /gasto MONTO DESCRIPCION.")
 
 
+GROUP_BOT_HINT = "👋 Hola, soy el bot de Divi. Escribí /ayuda para ver los comandos."
+
+
 def group_bot_reply_text(channel: str, sender_id: str, chat_id: object, chat_type: str, text: str, display_name: str = "") -> str:
     """One set of commands for every chat app. Returns the text to answer with."""
     command, *arguments = text.split()
@@ -2404,7 +2407,9 @@ def handle_whatsapp_webhook(event: dict[str, Any]) -> dict[str, Any]:
         raw = base64.b64decode(raw).decode("utf-8", "replace")
     expected = hmac.new(secret.encode(), raw.encode(), hashlib.sha256).hexdigest() if secret else ""
     received = str(headers.get("x-webhook-signature") or "")
+    # Logs say what happened, never what was written: no message text, no names, no numbers.
     if not expected or not received or not hmac.compare_digest(expected, received):
+        print(f"whatsapp_rejected: {'secret_not_configured' if not secret else 'missing_signature' if not received else 'bad_signature'}")
         raise ApiError(401, "Webhook no autorizado")
     try:
         payload = json.loads(raw)
@@ -2413,9 +2418,15 @@ def handle_whatsapp_webhook(event: dict[str, Any]) -> dict[str, Any]:
     text = str(payload.get("text") or "").strip()
     sender_id, chat_id = str(payload.get("sender_id") or ""), str(payload.get("chat_id") or "")
     chat_type = "private" if payload.get("chat_type") == "private" else "group"
-    # Only commands get an answer, so the bot never interrupts a group conversation.
-    if not (sender_id and chat_id and text.startswith("/")):
+    if not (sender_id and chat_id):
+        print("whatsapp_ignored: incomplete_message")
         return response(200, {"reply": ""})
+    if not text.startswith("/"):
+        # Not a command: a group is left alone unless the bot was mentioned; a private chat always gets a hint.
+        talked_to = chat_type == "private" or bool(payload.get("is_mentioned"))
+        print(f"whatsapp_message: chat={chat_type} command=none answered={talked_to}")
+        return response(200, {"reply": GROUP_BOT_HINT if talked_to else ""})
+    print(f"whatsapp_message: chat={chat_type} command={text.split()[0].split('@', 1)[0].lower()[:20]}")
     reply = group_bot_reply_text("whatsapp", sender_id, chat_id, chat_type, text, str(payload.get("from_name") or ""))
     return response(200, {"reply": reply})
 
