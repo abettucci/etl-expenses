@@ -17,7 +17,7 @@ const NO_FILTERS = { type: '', merchant: '', category: '', min: '', max: '' }
 const id = (row: Row) => `${row.source}|${row.key}|${row.amount}`
 const amountText = (row: Row) => row.currency === 'ARS' ? cash(Math.abs(row.amount)) : `${row.currency} ${Math.abs(row.amount).toLocaleString('es-AR', { maximumFractionDigits: 2 })}`
 
-function EditModal({ rows, options, api, close, onSaved }: { rows: Row[]; options: Options; api: Api; close: () => void; onSaved: (message: string, seed?: Seed) => void }) {
+function EditModal({ rows, options, api, close, onSaved }: { rows: Row[]; options: Options; api: Api; close: () => void; onSaved: (message: string, seed?: Seed, openBulk?: boolean) => void }) {
   const one = rows.length === 1 ? rows[0] : null
   const [merchant, setMerchant] = useState('')
   const [category, setCategory] = useState('')
@@ -30,7 +30,7 @@ function EditModal({ rows, options, api, close, onSaved }: { rows: Row[]; option
   // A rule for future expenses needs one merchant text as it arrives from one source.
   const rule = rows.every(row => row.raw_merchant && row.raw_merchant === rows[0].raw_merchant && row.source === rows[0].source)
 
-  async function send(path: string, body: unknown, message: string) {
+  async function send(path: string, body: unknown, message: string, openBulk = false) {
     setBusy(true); setError('')
     try {
       await api(path, 'POST', body)
@@ -39,13 +39,13 @@ function EditModal({ rows, options, api, close, onSaved }: { rows: Row[]; option
       }
       // After classifying a movement, offer to do the same with the other pending ones that look like it.
       const text = rows[0].raw_merchant || rows[0].merchant
-      onSaved(message, rule && (merchant.trim() || category.trim()) && text && text !== 'Sin comercio' ? { text, merchant: merchant.trim(), category: category.trim() } : undefined); close()
+      onSaved(message, rule && (merchant.trim() || category.trim()) && text && text !== 'Sin comercio' ? { text, merchant: merchant.trim(), category: category.trim() } : undefined, openBulk); close()
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'No pudimos guardar.'); setBusy(false) }
   }
-  function save(event: FormEvent) {
-    event.preventDefault()
+  function save(event: FormEvent | null, openBulk = false) {
+    event?.preventDefault()
     if (!merchant.trim() && !category.trim() && !type && !note.trim()) { setError('Completá al menos un campo.'); return }
-    void send('/v1/finance/corrections', { items, changes: { merchant, category, type, note } }, `${rows.length === 1 ? 'Movimiento corregido' : `${rows.length} movimientos corregidos`}.`)
+    void send('/v1/finance/corrections', { items, changes: { merchant, category, type, note } }, `${rows.length === 1 ? 'Movimiento corregido' : `${rows.length} movimientos corregidos`}.`, openBulk)
   }
 
   return <Modal title={one ? 'Corregir movimiento' : `Corregir ${rows.length} movimientos`}
@@ -62,6 +62,7 @@ function EditModal({ rows, options, api, close, onSaved }: { rows: Row[]; option
         return typed && !(list as string[]).some(item => same(item, typed)) ? <p key={noun as string} className="alert-note">Al guardar se crea {noun as string} «{typed}».</p> : null
       })}
       {rule && <label className="member-check"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} disabled={!category.trim()} />Usar esta categoría también en los próximos gastos de «{rows[0].raw_merchant}»</label>}
+      {rule && (rows[0].raw_merchant || rows[0].merchant) !== 'Sin comercio' && <button type="button" className="outline bulk-offer" disabled={busy || (!merchant.trim() && !category.trim())} onClick={() => save(null, true)}>Guardar y mapear pendientes de «{rows[0].raw_merchant || rows[0].merchant}» en lote</button>}
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="modal-actions">
         {one && one.reimbursed ? <button type="button" className="text-link" disabled={busy} onClick={() => void send('/v1/finance/corrections/reimbursement', { source: one.source, key: one.key, amount: 0 }, 'Reintegro quitado.')}>Quitar reintegro</button> : null}
@@ -325,6 +326,6 @@ export function Corrections({ authenticated, api, onLogin }: { authenticated: bo
     </section>
     {bulk && <BulkModal seed={bulk.seed} options={options} api={api} close={() => setBulk(null)} onDone={() => setReload(n => n + 1)} />}
     {creating && <CreateModal start={creating} options={options} api={api} close={() => setCreating(null)} onChanged={() => setCatalog(n => n + 1)} />}
-    {editing && <EditModal rows={editing} options={options} api={api} close={() => setEditing(null)} onSaved={(message, seed) => { setNotice(message); setOffer(seed ?? null); setPicked(new Map()); setReload(n => n + 1) }} />}
+    {editing && <EditModal rows={editing} options={options} api={api} close={() => setEditing(null)} onSaved={(message, seed, openBulk) => { setNotice(message); setOffer(openBulk ? null : seed ?? null); if (openBulk && seed) setBulk({ seed }); setPicked(new Map()); setReload(n => n + 1) }} />}
   </div>
 }
