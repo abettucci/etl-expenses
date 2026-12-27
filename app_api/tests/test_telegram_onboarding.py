@@ -124,3 +124,11 @@ class WhatsAppBotTests(unittest.TestCase):
             self.call(self.signed({**base, 'text': '/vincular ABC'}))
         self.assertEqual(claim.call_args.kwargs, {'channel': 'whatsapp'})
         self.assertEqual(claim.call_args.args[:2], ('ABC', '5491100000000'))
+
+    def test_private_chat_and_mentions_get_a_hint_but_group_chatter_does_not(self):
+        base = {'sender_id': '5491100000000', 'chat_id': '12345', 'from_name': 'Ana'}
+        reply = lambda payload: json.loads(self.call(self.signed({**base, **payload}))['body'])['reply']
+        self.assertIn('/ayuda', reply({'chat_type': 'private', 'text': 'hola'}))
+        self.assertIn('/ayuda', reply({'chat_type': 'private', 'text': ''}))
+        self.assertIn('/ayuda', reply({'chat_type': 'group', 'text': '', 'is_mentioned': True}))
+        self.assertEqual(reply({'chat_type': 'group', 'text': 'hola a todos'}), '')
