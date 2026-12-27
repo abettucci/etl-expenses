@@ -79,6 +79,20 @@ class PeriodRouteTests(unittest.TestCase):
                 'requestContext': {'http': {'method': 'POST'}, 'authorizer': {'jwt': {'claims': {'sub': 'otra'}}}}}, None)
         self.assertEqual(other['statusCode'], 403)
 
+    def test_reimbursement_nets_one_expense_and_is_refused_when_it_cannot_be(self):
+        def send(amount, found, user='owner'):
+            payload = {'source': 'bank_payments', 'key': 'k', 'amount': amount}
+            with patch.object(self.api, '_run_bigquery', side_effect=[found, []]) as run:
+                result = self.api.lambda_handler({'rawPath': '/v1/finance/corrections/reimbursement', 'body': json.dumps(payload),
+                    'requestContext': {'http': {'method': 'POST'}, 'authorizer': {'jwt': {'claims': {'sub': user}}}}}, None)
+            return result['statusCode'], json.loads(result['body']), run
+        status, body, run = send('462000', [{'gross': 693000.0, 'lines': 1, 'currency': 'ARS'}])
+        self.assertEqual((status, body['net'], body['reimbursed']), (200, 231000.0, 462000.0), body)
+        self.assertIn(('amount', 'FLOAT64', 462000.0), run.call_args_list[1].args[3])
+        self.assertEqual(send('700000', [{'gross': 693000.0, 'lines': 1, 'currency': 'ARS'}])[0], 400)
+        self.assertEqual(send('1', [{'gross': 10.0, 'lines': 3, 'currency': 'ARS'}])[0], 400)
+        self.assertEqual(send('1', [{'gross': None, 'lines': 0, 'currency': None}])[0], 404)
+
     def test_names_created_by_hand_show_up_in_the_options_and_can_be_removed(self):
         def post(path, payload, user='owner'):
             result = self.api.lambda_handler({'rawPath': path, 'body': json.dumps(payload),

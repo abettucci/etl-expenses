@@ -6,6 +6,7 @@ it, so they can be undone. The gastos_totales view applies them.
 from __future__ import annotations
 
 import re
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from forecast import _safe_identifier, _shared_expense_parts
@@ -116,6 +117,7 @@ def search_query(*, project: str, dataset: str, view: str, mapping_table: str, u
       SELECT {expense_date} AS day, {merchant} AS merchant, {category} AS category,
              IFNULL(CAST(g.comercio AS STRING), '') AS raw_merchant, CAST(g.producto AS STRING) AS product,
              CAST(g.detalles AS STRING) AS note, SAFE_CAST(g.monto_total AS FLOAT64) AS amount,
+             SAFE_CAST(g.monto_bruto AS FLOAT64) AS gross, SAFE_CAST(g.reintegro AS FLOAT64) AS reimbursed,
              CAST(g.divisa AS STRING) AS currency, CAST(g.extraido_de AS STRING) AS source,
              CAST(g.transaction_key AS STRING) AS transaction_key, CAST(g.tipo_movimiento AS STRING) AS kind,
              (g.comercio_manual IS NOT NULL OR g.categoria_manual IS NOT NULL) AS corrected
@@ -177,6 +179,44 @@ def parse_catalog_entry(payload: Any) -> tuple[str, str]:
     if not name:
         raise ValueError('Escribí un nombre')
     return kind, name
+
+
+def parse_reimbursement(payload: Any) -> tuple[str, str, float, str | None]:
+    """One expense and how much of it came back. Zero takes the reimbursement away."""
+    if not isinstance(payload, dict):
+        raise ValueError('Elegí el gasto y el monto que te devolvieron')
+    source, key = parse_items({'items': [{'source': payload.get('source'), 'key': payload.get('key')}]})[0]
+    raw = payload.get('amount')
+    try:
+        amount = float(Decimal(str(raw).strip())) if raw is not None and not isinstance(raw, bool) else None
+    except (InvalidOperation, ValueError):
+        amount = None
+    if amount is None or not 0 <= amount <= 1e12 or round(amount, 2) != amount:
+        raise ValueError('El monto tiene que ser cero o mayor, con hasta dos decimales')
+    return source, key, amount, _text(payload.get('note'), 200, 'La nota')
+
+
+def gross_query(project: str, dataset: str, view: str) -> str:
+    """The expense as read from the source, and how many rows share its key (a reimbursement is per movement)."""
+    source = f"`{_safe_identifier(project, 'project', project=True)}.{_safe_identifier(dataset, 'dataset')}.{_safe_identifier(view, 'view')}`"
+    return f"""
+    SELECT MAX(monto_bruto) AS gross, COUNT(*) AS lines, ANY_VALUE(divisa) AS currency
+    FROM {source}
+    WHERE extraido_de = @source AND transaction_key = @key AND tipo_movimiento = 'gasto'
+    """
+
+
+def reimbursement_query(project: str, dataset: str) -> str:
+    return f"""
+    MERGE {_table(project, dataset)} AS t
+    USING (SELECT @source AS source, @key AS transaction_key) AS s
+    ON t.extraido_de = s.source AND t.transaction_key = s.transaction_key
+    WHEN MATCHED THEN UPDATE SET reintegro = IF(@amount > 0, @amount, NULL), detalles = COALESCE(@note, t.detalles),
+      updated_at = CURRENT_TIMESTAMP(), updated_by = 'web'
+    WHEN NOT MATCHED AND @amount > 0 THEN
+      INSERT (extraido_de, transaction_key, reintegro, detalles, updated_at, updated_by)
+      VALUES (s.source, s.transaction_key, @amount, @note, CURRENT_TIMESTAMP(), 'web')
+    """
 
 
 def _table(project: str, dataset: str) -> str:
