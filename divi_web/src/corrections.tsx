@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react'
 import { cash, Modal, PageHead, shortDate } from './ui'
-import { guessPrefix, hasVariableId, normalizeName } from './merchant-prefix'
+import { guessPrefix, normalizeName } from './merchant-prefix'
 
 type Api = (path: string, method?: string, body?: unknown) => Promise<any>
 type Row = { source: string; key: string; date: string; merchant: string; raw_merchant: string; category: string; product: string; note: string; amount: number; currency: string; type: string; corrected: boolean; gross?: number | null; reimbursed?: number }
@@ -30,8 +30,12 @@ function EditModal({ rows, options, api, close, onSaved }: { rows: Row[]; option
   const items = rows.map(row => ({ source: row.source, key: row.key }))
   // A rule for future expenses needs one merchant text as it arrives from one source.
   const rule = rows.every(row => row.raw_merchant && row.raw_merchant === rows[0].raw_merchant && row.source === rows[0].source)
-  const stem = rows[0].raw_merchant ? guessPrefix(rows[0].raw_merchant) : ''
-  const idName = Boolean(rows[0].raw_merchant) && hasVariableId(rows[0].raw_merchant)
+  const original = rows[0].raw_merchant
+  // What the name starts with, taken from the original name as it arrives. Editable in the dialog.
+  const [prefixText, setPrefixText] = useState(() => original ? guessPrefix(original) : '')
+  const stem = prefixText.trim()
+  // A start shorter than the whole name is a "starts with" rule; the whole name is an exact one.
+  const idName = Boolean(original) && Boolean(stem) && normalizeName(stem) !== normalizeName(original)
 
   async function send(path: string, body: unknown, message: string, openBulk = false, asRule = false) {
     setBusy(true); setError('')
@@ -47,7 +51,7 @@ function EditModal({ rows, options, api, close, onSaved }: { rows: Row[]; option
       // After classifying a movement, offer to do the same with the other pending ones that look like it.
       const text = rows[0].raw_merchant || rows[0].merchant
       onSaved(message, rule && (merchant.trim() || category.trim()) && text && text !== 'Sin comercio'
-        ? { text: guessPrefix(text), merchant: merchant.trim(), category: category.trim(), prefix: asRule } : undefined, openBulk)
+        ? { text: stem || guessPrefix(text), merchant: merchant.trim(), category: category.trim(), prefix: asRule } : undefined, openBulk)
       // The lote opens on top of this dialog, which stays as it was so the other button can be used next.
       if (openBulk) setBusy(false); else close()
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'No pudimos guardar.'); setBusy(false) }
@@ -71,9 +75,23 @@ function EditModal({ rows, options, api, close, onSaved }: { rows: Row[]; option
         const typed = (value as string).trim()
         return typed && !(list as string[]).some(item => same(item, typed)) ? <p key={noun as string} className="alert-note">Al guardar se crea {noun as string} «{typed}».</p> : null
       })}
-      {rule && <label className="member-check"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} disabled={!category.trim()} />{idName ? <>Usar esta categoría en todos los gastos que empiecen con «{stem}»</> : <>Usar esta categoría también en los próximos gastos de «{rows[0].raw_merchant}»</>}</label>}
-      {rule && merchant.trim() && rows[0].raw_merchant && <button type="button" className="outline bulk-offer" disabled={busy} onClick={() => save(null, true, true)}>Guardar y crear regla: nombres que empiezan con «{stem}» → {merchant.trim()}</button>}
-      {rule && (rows[0].raw_merchant || rows[0].merchant) !== 'Sin comercio' && <button type="button" className="outline bulk-offer" disabled={busy || (!merchant.trim() && !category.trim())} onClick={() => save(null, true)}>Guardar y mapear pendientes de «{stem || rows[0].merchant}» en lote</button>}
+      {rule && <label className="member-check"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} disabled={!category.trim()} />{idName ? <>Usar esta categoría en todos los gastos cuyo nombre original empiece con «{stem}»</> : <>Usar esta categoría también en los próximos gastos de «{original}»</>}</label>}
+      {rule && original && <fieldset className="apply-box">
+        <legend>¿Aplicarlo a otros gastos?</legend>
+        <p className="apply-original">Este gasto llega con el nombre <b>«{original}»</b>. Lo que escribiste arriba es el nombre nuevo.</p>
+        <label>Otros gastos cuyo nombre original <b>empiece con</b>
+          <input value={prefixText} onChange={e => setPrefixText(e.target.value)} maxLength={80} /></label>
+        <p className="apply-example">{stem ? <>No tiene que ser igual, solo empezar así: vale cualquier cosa después de «{stem}» (por ejemplo «{stem}1234», «{stem} AR 99XY»).{merchant.trim() ? <> Todos pasan a llamarse <b>«{merchant.trim()}»</b>.</> : null}</> : 'Escribí con qué empieza el nombre.'}</p>
+        {!merchant.trim() && !category.trim() && <p className="alert-note">Completá el comercio o la categoría de arriba para usar estas opciones.</p>}
+        <div className="apply-option">
+          <button type="button" className="outline" disabled={busy || !stem || !merchant.trim()} onClick={() => save(null, true, true)}>Renombrar a «{merchant.trim() || '…'}» todos los que empiezan con «{stem}»</button>
+          <small>Guarda este gasto, te muestra la lista de los que coinciden para que la revises, los corrige y deja una regla para los próximos (la regla pide categoría).</small>
+        </div>
+        <div className="apply-option">
+          <button type="button" className="outline" disabled={busy || !stem || (!merchant.trim() && !category.trim())} onClick={() => save(null, true)}>Completar solo los pendientes que contengan «{stem}»</button>
+          <small>Solo toca gastos sin comercio o sin categoría. No cambia los que ya tienen nombre, y no crea ninguna regla.</small>
+        </div>
+      </fieldset>}
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="modal-actions">
         {one && one.reimbursed ? <button type="button" className="text-link" disabled={busy} onClick={() => void send('/v1/finance/corrections/reimbursement', { source: one.source, key: one.key, amount: 0 }, 'Reintegro quitado.')}>Quitar reintegro</button> : null}
@@ -171,9 +189,9 @@ function BulkModal({ seed, options, api, close, onDone }: { seed: Seed | null; o
   const label = (item: Candidate) => [item.merchant && `${item.row.merchant} → ${item.merchant}`, item.category && `${item.row.category} → ${item.category}`].filter(Boolean).join(' · ')
   const progress = chosen.length ? Math.round(applied.length / chosen.length * 100) : 0
 
-  return <Modal title={prefix ? 'Regla por comienzo del nombre' : 'Clasificar pendientes en lote'} subtitle={prefix ? 'Todos los movimientos cuyo nombre empiece igual pasan a llamarse como vos elijas.' : 'Completa el comercio y la categoría de los movimientos sin clasificar que coincidan.'} close={phase === 'running' ? () => { stop.current = true } : close}>
+  return <Modal title={prefix ? 'Regla por comienzo del nombre' : 'Clasificar pendientes en lote'} subtitle={prefix ? 'Los gastos cuyo nombre original empiece igual pasan a llamarse como elijas. No hace falta que el nombre sea idéntico.' : 'Completa el comercio y la categoría de los movimientos sin clasificar que coincidan.'} close={phase === 'running' ? () => { stop.current = true } : close}>
     {phase === 'form' && <form className="stack" onSubmit={event => void search(event)}>
-      <label>{prefix ? 'Movimientos cuyo nombre empiece con' : 'Movimientos pendientes que contengan'}<input value={text} onChange={e => setText(e.target.value)} placeholder="Ej. DISCO" maxLength={80} autoFocus /></label>
+      <label>{prefix ? 'Gastos cuyo nombre original empiece con' : 'Movimientos pendientes que contengan'}<input value={text} onChange={e => setText(e.target.value)} placeholder="Ej. DISCO" maxLength={80} autoFocus /></label>
       <label>Comercio<input list="bulk-merchants" value={merchant} onChange={e => setMerchant(e.target.value)} placeholder="Sin cambios" maxLength={120} /></label>
       <label>Categoría<input list="bulk-categories" value={category} onChange={e => setCategory(e.target.value)} placeholder="Sin cambios" maxLength={60} /></label>
       <datalist id="bulk-merchants">{options.merchants.map(value => <option key={value} value={value} />)}</datalist>
