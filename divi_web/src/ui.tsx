@@ -10,17 +10,26 @@ export const shortDate = (date: string) => new Date(`${date.slice(0, 10)}T12:00:
 
 export function Modal({ title, subtitle, close, children, wide = false }: { title: string; subtitle?: string; close: () => void; children: ReactNode; wide?: boolean }) {
   const box = useRef<HTMLElement>(null)
+  const backdrop = useRef<HTMLDivElement>(null)
   const onClose = useRef(close)
   onClose.current = close
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null
     if (!box.current?.contains(document.activeElement)) box.current?.focus()
-    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose.current() }
+    // With one dialog on top of another, Escape only closes the one on top.
+    const key = (event: KeyboardEvent) => {
+      const open = document.querySelectorAll('.modal-backdrop')
+      if (event.key === 'Escape' && open[open.length - 1] === backdrop.current) onClose.current()
+    }
     window.addEventListener('keydown', key)
     document.body.style.overflow = 'hidden'
-    return () => { window.removeEventListener('keydown', key); document.body.style.overflow = ''; previous?.focus?.() }
+    return () => {
+      window.removeEventListener('keydown', key)
+      if (!document.querySelector('.modal-backdrop')) document.body.style.overflow = ''
+      previous?.focus?.()
+    }
   }, [])
-  return <div className="modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) close() }}>
+  return <div ref={backdrop} className="modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) close() }}>
     <section ref={box} tabIndex={-1} className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
       <button className="close" onClick={close} aria-label="Cerrar">×</button>
       <header><h2>{title}</h2>{subtitle && <p>{subtitle}</p>}</header>
