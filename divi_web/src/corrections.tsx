@@ -40,7 +40,9 @@ function EditModal({ rows, options, api, close, onSaved }: { rows: Row[]; option
       // After classifying a movement, offer to do the same with the other pending ones that look like it.
       const text = rows[0].raw_merchant || rows[0].merchant
       onSaved(message, rule && (merchant.trim() || category.trim()) && text && text !== 'Sin comercio'
-        ? { text: asRule ? guessPrefix(text) : text, merchant: merchant.trim(), category: category.trim(), prefix: asRule } : undefined, openBulk); close()
+        ? { text: asRule ? guessPrefix(text) : text, merchant: merchant.trim(), category: category.trim(), prefix: asRule } : undefined, openBulk)
+      // The lote opens on top of this dialog, which stays as it was so the other button can be used next.
+      if (openBulk) setBusy(false); else close()
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'No pudimos guardar.'); setBusy(false) }
   }
   function save(event: FormEvent | null, openBulk = false, asRule = false) {
