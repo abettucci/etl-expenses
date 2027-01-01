@@ -358,3 +358,8 @@ label.mapping-search{flex-direction:row;align-items:center}
 .bulk-bar{height:8px;border-radius:99px;background:var(--sunken);overflow:hidden}.bulk-bar i{display:block;height:100%;background:var(--accent);transition:width .25s}
 @keyframes bulk-in{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
 .bulk-offer{width:100%;justify-content:center;height:auto;white-space:normal;text-align:center;line-height:1.3;padding-block:8px}
+.apply-box{display:grid;gap:10px;margin:0;padding:12px 14px;border:1px solid var(--line-2);border-radius:10px;min-width:0}
+.apply-box legend{padding:0 6px;font-weight:650}
+.apply-box p{margin:0}.apply-original{color:var(--ink-2)}.apply-example{color:var(--muted);font-size:13px}
+.apply-option{display:grid;gap:4px}.apply-option small{color:var(--muted)}
+.apply-option button{width:100%;height:auto;white-space:normal;text-align:center;line-height:1.3;padding-block:8px}
