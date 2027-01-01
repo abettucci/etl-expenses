@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react'
 import { cash, Modal, PageHead, shortDate } from './ui'
+import { guessPrefix, hasVariableId, normalizeName } from './merchant-prefix'
 
 type Api = (path: string, method?: string, body?: unknown) => Promise<any>
 type Row = { source: string; key: string; date: string; merchant: string; raw_merchant: string; category: string; product: string; note: string; amount: number; currency: string; type: string; corrected: boolean; gross?: number | null; reimbursed?: number }
@@ -29,18 +30,24 @@ function EditModal({ rows, options, api, close, onSaved }: { rows: Row[]; option
   const items = rows.map(row => ({ source: row.source, key: row.key }))
   // A rule for future expenses needs one merchant text as it arrives from one source.
   const rule = rows.every(row => row.raw_merchant && row.raw_merchant === rows[0].raw_merchant && row.source === rows[0].source)
+  const stem = rows[0].raw_merchant ? guessPrefix(rows[0].raw_merchant) : ''
+  const idName = Boolean(rows[0].raw_merchant) && hasVariableId(rows[0].raw_merchant)
 
   async function send(path: string, body: unknown, message: string, openBulk = false, asRule = false) {
     setBusy(true); setError('')
     try {
       await api(path, 'POST', body)
       if (remember && rule && category) {
-        await api('/v1/finance/merchant-mapping/save', 'POST', { flow: rows[0].source, match_type: 'exact', raw_merchant: rows[0].raw_merchant, match_value: rows[0].raw_merchant, merchant: merchant || rows[0].merchant, category, subcategory: null, source: 'manual' })
+        const base = { flow: rows[0].source, merchant: merchant || rows[0].merchant, category, subcategory: null, source: 'manual' }
+        // A name with an id in it never repeats, so the rule goes on the fixed start of the name.
+        await api('/v1/finance/merchant-mapping/save', 'POST', idName
+          ? { ...base, match_type: 'regex', raw_merchant: stem, match_value: `^${normalizeName(stem)}` }
+          : { ...base, match_type: 'exact', raw_merchant: rows[0].raw_merchant, match_value: rows[0].raw_merchant })
       }
       // After classifying a movement, offer to do the same with the other pending ones that look like it.
       const text = rows[0].raw_merchant || rows[0].merchant
       onSaved(message, rule && (merchant.trim() || category.trim()) && text && text !== 'Sin comercio'
-        ? { text: asRule ? guessPrefix(text) : text, merchant: merchant.trim(), category: category.trim(), prefix: asRule } : undefined, openBulk)
+        ? { text: guessPrefix(text), merchant: merchant.trim(), category: category.trim(), prefix: asRule } : undefined, openBulk)
       // The lote opens on top of this dialog, which stays as it was so the other button can be used next.
       if (openBulk) setBusy(false); else close()
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'No pudimos guardar.'); setBusy(false) }
@@ -64,9 +71,9 @@ function EditModal({ rows, options, api, close, onSaved }: { rows: Row[]; option
         const typed = (value as string).trim()
         return typed && !(list as string[]).some(item => same(item, typed)) ? <p key={noun as string} className="alert-note">Al guardar se crea {noun as string} «{typed}».</p> : null
       })}
-      {rule && <label className="member-check"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} disabled={!category.trim()} />Usar esta categoría también en los próximos gastos de «{rows[0].raw_merchant}»</label>}
-      {rule && merchant.trim() && rows[0].raw_merchant && <button type="button" className="outline bulk-offer" disabled={busy} onClick={() => save(null, true, true)}>Guardar y crear regla: nombres que empiezan con «{guessPrefix(rows[0].raw_merchant)}» → {merchant.trim()}</button>}
-      {rule && (rows[0].raw_merchant || rows[0].merchant) !== 'Sin comercio' && <button type="button" className="outline bulk-offer" disabled={busy || (!merchant.trim() && !category.trim())} onClick={() => save(null, true)}>Guardar y mapear pendientes de «{rows[0].raw_merchant || rows[0].merchant}» en lote</button>}
+      {rule && <label className="member-check"><input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} disabled={!category.trim()} />{idName ? <>Usar esta categoría en todos los gastos que empiecen con «{stem}»</> : <>Usar esta categoría también en los próximos gastos de «{rows[0].raw_merchant}»</>}</label>}
+      {rule && merchant.trim() && rows[0].raw_merchant && <button type="button" className="outline bulk-offer" disabled={busy} onClick={() => save(null, true, true)}>Guardar y crear regla: nombres que empiezan con «{stem}» → {merchant.trim()}</button>}
+      {rule && (rows[0].raw_merchant || rows[0].merchant) !== 'Sin comercio' && <button type="button" className="outline bulk-offer" disabled={busy || (!merchant.trim() && !category.trim())} onClick={() => save(null, true)}>Guardar y mapear pendientes de «{stem || rows[0].merchant}» en lote</button>}
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="modal-actions">
         {one && one.reimbursed ? <button type="button" className="text-link" disabled={busy} onClick={() => void send('/v1/finance/corrections/reimbursement', { source: one.source, key: one.key, amount: 0 }, 'Reintegro quitado.')}>Quitar reintegro</button> : null}
@@ -79,10 +86,6 @@ function EditModal({ rows, options, api, close, onSaved }: { rows: Row[]; option
 }
 
 type Seed = { text: string; merchant: string; category: string; prefix?: boolean }
-// Matches how the loader reads names: no accents, upper case, letters and digits only.
-const normalizeName = (value: string) => value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, '')
-// "CABIFY AR 2618VG0MYDVS" -> "CABIFY AR": drop the trailing token that looks like a transaction id.
-const guessPrefix = (raw: string) => { const parts = raw.trim().split(/\s+/); const last = parts[parts.length - 1] ?? ''; return parts.length > 1 && /\d/.test(last) && last.length >= 5 ? parts.slice(0, -1).join(' ') : raw.trim() }
 type Candidate = { row: Row; merchant: string; category: string }
 type Applied = Candidate & { at: number }
 

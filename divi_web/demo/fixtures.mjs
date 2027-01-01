@@ -159,7 +159,7 @@ export function handle(path, method, query, body) {
   if (route === 'GET /v1/finance/comparisons') return comparisons
   if (route === 'GET /v1/finance/corrections') {
     const q = (query?.get('q') || '').toLowerCase(), missing = query?.get('missing')
-    const all = txRows.slice(0, 40).map((r, i) => ({ source: r.extraido_de, key: `k${i}`, date: r.fecha.slice(0, 10), merchant: i % 5 === 2 ? 'Sin comercio' : r.comercio, raw_merchant: i % 5 === 2 ? '' : r.comercio.toUpperCase(), category: i % 4 === 1 ? 'Sin categorizar' : r.categoria, product: r.producto, note: '', amount: r.monto_total, currency: r.divisa, type: r.tipo_movimiento, corrected: i === 3, gross: i === 0 ? 693000 : r.monto_total, reimbursed: i === 0 ? 462000 : 0 }))
+    const all = txRows.slice(0, 40).map((r, i) => ({ source: r.extraido_de, key: `k${i}`, date: r.fecha.slice(0, 10), merchant: i % 5 === 2 ? 'Sin comercio' : i === 6 ? 'Cabify2648Vg27AKkJ' : r.comercio, raw_merchant: i % 5 === 2 ? '' : i === 6 ? 'Cabify2648Vg27AKkJ' : r.comercio.toUpperCase(), category: i % 4 === 1 ? 'Sin categorizar' : r.categoria, product: r.producto, note: '', amount: r.monto_total, currency: r.divisa, type: r.tipo_movimiento, corrected: i === 3, gross: i === 0 ? 693000 : r.monto_total, reimbursed: i === 0 ? 462000 : 0 }))
     const has = (value, part) => !part || value.toLowerCase().includes(part.toLowerCase())
     const min = parseFloat(query?.get('min_amount')), max = parseFloat(query?.get('max_amount'))
     const starts = (query?.get('starts') || '').toUpperCase().replace(/[^A-Z0-9]+/g, '')
