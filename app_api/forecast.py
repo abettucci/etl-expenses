@@ -68,7 +68,7 @@ def payment_methods_query(
     )
     method = "COALESCE(NULLIF(TRIM(CAST(g.metodo_pago AS STRING)), ''), 'Sin dato')"
     category = (
-        "COALESCE(NULLIF(TRIM(m.categoria), ''), NULLIF(TRIM(CAST(g.categoria AS STRING)), ''), 'Sin categorizar')"
+        "COALESCE(NULLIF(TRIM(m.categoria), ''), NULLIF(TRIM(CAST(g.categoria_regla AS STRING)), ''), NULLIF(TRIM(CAST(g.categoria AS STRING)), ''), 'Sin categorizar')"
         if use_mapping
         else "COALESCE(NULLIF(TRIM(CAST(g.categoria AS STRING)), ''), 'Sin categorizar')"
     )
@@ -112,12 +112,12 @@ def _shared_expense_parts(project_id: str, dataset: str, gastos_view: str, mappi
       )
     """
     merchant = (
-        "COALESCE(NULLIF(TRIM(g.comercio_manual), ''), NULLIF(TRIM(m.comercio_depurado), ''), NULLIF(TRIM(CAST(g.comercio AS STRING)), ''), 'Sin comercio')"
+        "COALESCE(NULLIF(TRIM(g.comercio_manual), ''), NULLIF(TRIM(m.comercio_depurado), ''), NULLIF(TRIM(CAST(g.comercio_regla AS STRING)), ''), NULLIF(TRIM(CAST(g.comercio AS STRING)), ''), 'Sin comercio')"
         if use_mapping
         else "COALESCE(NULLIF(TRIM(CAST(g.comercio AS STRING)), ''), 'Sin comercio')"
     )
     category = (
-        "COALESCE(NULLIF(TRIM(g.categoria_manual), ''), NULLIF(TRIM(m.categoria), ''), NULLIF(TRIM(CAST(g.categoria AS STRING)), ''), 'Sin categorizar')"
+        "COALESCE(NULLIF(TRIM(g.categoria_manual), ''), NULLIF(TRIM(m.categoria), ''), NULLIF(TRIM(CAST(g.categoria_regla AS STRING)), ''), NULLIF(TRIM(CAST(g.categoria AS STRING)), ''), 'Sin categorizar')"
         if use_mapping
         else "COALESCE(NULLIF(TRIM(CAST(g.categoria AS STRING)), ''), 'Sin categorizar')"
     )
@@ -213,12 +213,12 @@ def monthly_expenses_query(
         else "IF(UPPER(TRIM(CAST(g.divisa AS STRING))) = 'ARS', SAFE_CAST(g.monto_total AS FLOAT64), NULL)"
     )
     merchant = (
-        "COALESCE(NULLIF(TRIM(m.comercio_depurado), ''), NULLIF(TRIM(CAST(g.comercio AS STRING)), ''), 'Sin comercio')"
+        "COALESCE(NULLIF(TRIM(m.comercio_depurado), ''), NULLIF(TRIM(CAST(g.comercio_regla AS STRING)), ''), NULLIF(TRIM(CAST(g.comercio AS STRING)), ''), 'Sin comercio')"
         if use_mapping
         else "COALESCE(NULLIF(TRIM(CAST(g.comercio AS STRING)), ''), 'Sin comercio')"
     )
     category = (
-        "COALESCE(NULLIF(TRIM(m.categoria), ''), NULLIF(TRIM(CAST(g.categoria AS STRING)), ''), 'Sin categorizar')"
+        "COALESCE(NULLIF(TRIM(m.categoria), ''), NULLIF(TRIM(CAST(g.categoria_regla AS STRING)), ''), NULLIF(TRIM(CAST(g.categoria AS STRING)), ''), 'Sin categorizar')"
         if use_mapping
         else "COALESCE(NULLIF(TRIM(CAST(g.categoria AS STRING)), ''), 'Sin categorizar')"
     )
