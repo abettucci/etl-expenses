@@ -20,7 +20,7 @@ MONTHS = {
 }
 # Negative amounts are printed with the sign after the number (1.383.745,73-).
 MONEY = r'-?\d{1,3}(?:\.\d{3})*,\d{2}-?'
-DEDUCTION_PREFIXES = ('aporte', 'impuesto', 'dto', 'descuento', 'retencion', 'dif.imp', 'aj ap')
+DEDUCTION_PREFIXES = ('aporte', 'impuesto', 'dto', 'descuento', 'retencion', 'dif.imp', 'aj ap', 'beneficio dispon')
 # "Days not worked" lines start with "Dto" but are printed as a negative amount of the income columns.
 INCOME_PREFIXES = ('dto días', 'dto dias')
 # Plain-language labels for the deductions the payslip prints.
@@ -30,6 +30,7 @@ DEDUCTION_LABELS = (
     ('o.soc', 'Obra social (O.SOC.)'),
     ('impuesto', 'Impuesto a las ganancias'),
     ('gimnasio', 'Gimnasio'),
+    ('beneficio dispon', 'Beneficio disponible'),
 )
 
 
@@ -77,16 +78,23 @@ def _pay_date(text: str) -> str | None:
 
 def _concept_lines(text: str) -> list[tuple[str, list[float]]]:
     """Lines of the concept table: the label, then the money and unit values printed on the line."""
-    start = re.search(r'Concepto\s+Unidad\s+Haberes', text, re.I)
-    if not start:
+    # A long payslip continues the table on the next page, repeating the header. Read every piece:
+    # each one runs from its header to the next total line, and the pieces never overlap.
+    bodies, position = [], 0
+    while True:
+        start = re.compile(r'Concepto\s+Unidad\s+Haberes', re.I).search(text, position)
+        if not start:
+            break
+        # Earlier tables (contributions) print their own totals; only the ones after the header count.
+        end = re.compile(r'^\s*(?:Totales|TOTAL)\b', re.I | re.M).search(text, start.end())
+        if not end:
+            break
+        bodies.append(text[start.end():end.start()])
+        position = end.end()
+    if not bodies:
         raise PayslipError('No encontré la tabla de conceptos')
-    # The table ends at the first total line after its header. Earlier tables print their own totals.
-    end = re.search(r'^\s*(?:Totales|TOTAL)\b', text[start.end():], re.I | re.M)
-    if not end:
-        raise PayslipError('No encontré la tabla de conceptos')
-    body = text[start.end():start.end() + end.start()]
     lines = []
-    for raw in body.splitlines():
+    for raw in '\n'.join(bodies).splitlines():
         line = raw.strip()
         if not line or re.match(r'(Haberes|Con aporte|Sin aporte|Descuentos)$', line, re.I):
             continue
@@ -142,13 +150,16 @@ def parse_payslip(text: str) -> dict[str, Any]:
     # The income table's own total. Contribution totals printed earlier on the page are not used.
     income_header = re.search(r'Concepto\s+Unidad\s+Haberes', text, re.I)
     income_text = text[income_header.end():] if income_header else text
-    totals = re.search(rf'^\s*(?:Totales|TOTAL)\s+({MONEY})(?:\s+({MONEY}))?(?:\s+({MONEY}))?', income_text, re.I | re.M)
+    # When the table continues on another page the last total line is the whole payslip's.
+    found = list(re.finditer(rf'^\s*(?:Totales|TOTAL)\s+({MONEY})(?:\s+({MONEY}))?(?:\s+({MONEY}))?', income_text, re.I | re.M))
+    totals = found[-1] if found else None
     net = re.search(rf'TOTAL\s+NETO\s*\$?\s*({MONEY})', text, re.I)
     if not totals or not net:
         raise PayslipError('No encontré los totales del recibo')
     values = [v for v in totals.groups() if v]
     if len(values) == 3:
-        printed_gross, printed_deductions = _money(values[0]), _money(values[2])
+        # Income with contributions plus income without them (meal vouchers and the like) make the gross.
+        printed_gross, printed_deductions = round(_money(values[0]) + _money(values[1]), 2), _money(values[2])
     elif len(values) == 2:
         printed_gross, printed_deductions = _money(values[0]), _money(values[1])
     else:
