@@ -167,6 +167,37 @@ propias AS (
    AND ABS(DATE_DIFF(DATE(t.fecha), DATE(m.fecha), DAY)) <= 1
   WHERE t.extraido_de = 'bank_transfers' AND t.monto_total >= 1000
 )
+,
+
+-- Reglas "empieza con" (match_type regex) de dim_comercio_mapping. Se resuelven una vez por nombre
+-- (no por fila), así un gasto nunca se duplica aunque coincidan varias reglas: gana la de mayor
+-- prioridad y, si empatan, la más específica. El nombre se compara igual que en la carga:
+-- sin acentos, en mayúsculas y solo letras y números.
+reglas AS (
+  SELECT flow, match_value, comercio_depurado, categoria, IFNULL(prioridad, 0) AS prioridad
+  FROM hazel-pillar-400222.PRD.dim_comercio_mapping
+  WHERE LOWER(match_type) = 'regex'
+    AND IFNULL(activo, TRUE) = TRUE
+    AND IFNULL(review_status, 'confirmed') IN ('confirmed', 'corrected', 'manual', 'auto_applied')
+    AND NULLIF(TRIM(match_value), '') IS NOT NULL
+),
+nombres AS (
+  SELECT DISTINCT extraido_de AS flow, comercio
+  FROM base
+  WHERE NULLIF(TRIM(comercio), '') IS NOT NULL
+),
+nombres_regla AS (
+  SELECT
+    n.flow,
+    n.comercio,
+    ARRAY_AGG(STRUCT(r.comercio_depurado AS comercio, r.categoria AS categoria)
+              ORDER BY r.prioridad DESC, LENGTH(r.match_value) DESC, r.match_value LIMIT 1)[OFFSET(0)] AS hit
+  FROM nombres n
+  JOIN reglas r
+    ON r.flow = n.flow
+   AND SAFE.REGEXP_CONTAINS(REGEXP_REPLACE(NORMALIZE(UPPER(n.comercio), NFKD), r'[^A-Z0-9]+', ''), r.match_value)
+  GROUP BY n.flow, n.comercio
+)
 
 SELECT
   r.* EXCEPT (tipo_final, bruto, td_comercio, td_categoria, td_reintegro, td_detalles, td_actualizado, td_actualizado_por) REPLACE (
@@ -199,11 +230,16 @@ FROM (
     td.reintegro AS td_reintegro,
     td.detalles AS td_detalles,
     td.updated_at AS td_actualizado,
-    td.updated_by AS td_actualizado_por
+    td.updated_by AS td_actualizado_por,
+    nr.hit.comercio AS comercio_regla,
+    nr.hit.categoria AS categoria_regla
   FROM base b
   LEFT JOIN propias p
     ON b.extraido_de = 'bank_transfers' AND p.transaction_key = b.transaction_key
   LEFT JOIN hazel-pillar-400222.PRD.transaction_details td
     ON td.extraido_de = b.extraido_de
     AND td.transaction_key = b.transaction_key
+  LEFT JOIN nombres_regla nr
+    ON nr.flow = b.extraido_de
+    AND nr.comercio = b.comercio
 ) r;

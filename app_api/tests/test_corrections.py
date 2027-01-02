@@ -94,5 +94,27 @@ class ReimbursementTests(unittest.TestCase):
             corrections.gross_query('demo-project', 'PRD', 'x`; DROP')
 
 
+class PrefixRuleReadTests(unittest.TestCase):
+    """Rules by start of name must show up when expenses are read, without ever repeating a row."""
+
+    def test_the_merchant_and_category_expressions_fall_back_to_the_rule_after_exact_mappings(self):
+        import forecast
+        for use_mapping in (True,):
+            _, _, merchant, category, _ = forecast._shared_expense_parts('demo-project', 'PRD', 'gastos_totales', 'm', use_mapping)
+            self.assertLess(merchant.index('comercio_manual'), merchant.index('m.comercio_depurado'))
+            self.assertLess(merchant.index('m.comercio_depurado'), merchant.index('g.comercio_regla'))
+            self.assertLess(merchant.index('g.comercio_regla'), merchant.index('g.comercio AS'))
+            self.assertLess(category.index('m.categoria'), category.index('g.categoria_regla'))
+            self.assertLess(category.index('g.categoria_regla'), category.index('g.categoria AS'))
+
+    def test_the_view_resolves_rules_once_per_name(self):
+        from pathlib import Path
+        view = (Path(__file__).resolve().parents[2] / 'sql' / 'gastos_totales.sql').read_text(encoding='utf-8')
+        self.assertIn("LOWER(match_type) = 'regex'", view)
+        self.assertIn('ARRAY_AGG(STRUCT(', view)          # one winning rule per (source, name): no row is repeated
+        self.assertIn('SAFE.REGEXP_CONTAINS', view)        # a broken pattern is skipped, not an error
+        self.assertIn('GROUP BY n.flow, n.comercio', view)
+
+
 if __name__ == '__main__':
     unittest.main()
